@@ -35,8 +35,9 @@ yarn-error.log*
 !.env.example
 
 # local SQLite & runtime uploads
-prisma/*.db
-prisma/*.db-journal
+prisma/dev.db
+prisma/dev.db-journal
+!prisma/template.db
 public/uploads/*
 
 # vercel

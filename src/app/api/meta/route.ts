@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
+import { connection } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ensureSeeded } from "@/lib/seed";
 import { handleApiError } from "@/lib/api-helpers";
 
 export async function GET() {
   try {
+    await connection();
     await ensureSeeded();
 
     const [institutions, locations, resolvedCount, activeLost, activeFound, totalMatches, verifiedMatches] =

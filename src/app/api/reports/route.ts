@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { connection } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { ensureSeeded } from "@/lib/seed";
 import { handleApiError } from "@/lib/api-helpers";
@@ -7,6 +8,7 @@ import { haversineMeters } from "@/lib/utils";
 
 export async function GET(req: Request) {
   try {
+    await connection();
     await ensureSeeded();
     const url = new URL(req.url);
     const tab = url.searchParams.get("tab") || "all"; // all | lost | found | resolved

@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { connection } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
 import { ensureSeeded } from "@/lib/seed";
@@ -11,6 +12,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    await connection();
     await ensureSeeded();
     const { id } = await context.params;
     const currentUser = await getCurrentUser();

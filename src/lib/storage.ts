@@ -27,7 +27,8 @@ function getUploadDir(): string {
 /**
  * Storage abstraction: validates MIME type and size, generates a non-guessable
  * filename without user path traversal, and stores locally in public/uploads.
- * Can be swapped for S3/GCS/Cloudinary without changing callers.
+ * On read-only serverless platforms (e.g. Vercel), falls back cleanly to an
+ * inline base64 data URI so uploaded images persist across invocations.
  */
 export async function saveUploadedImage(file: File): Promise<StoredFileResult> {
   const ext = ALLOWED_MIME_TYPES[file.type];
@@ -40,24 +41,39 @@ export async function saveUploadedImage(file: File): Promise<StoredFileResult> {
     throw new Error("Image size must be between 1 byte and 5 MB.");
   }
 
-  const uploadDir = getUploadDir();
-  await fs.mkdir(uploadDir, { recursive: true });
+  const safeOriginalName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80);
+  const arrayBuffer = await file.arrayBuffer();
+  const buffer = Buffer.from(arrayBuffer);
 
-  const safeId = crypto.randomUUID();
-  const safeFileName = `${safeId}${ext}`;
-  const targetPath = path.join(/*turbopackIgnore: true*/ uploadDir, safeFileName);
+  const isServerless = Boolean(process.env.VERCEL || process.env.VERCEL_ENV);
+  if (!isServerless) {
+    try {
+      const uploadDir = getUploadDir();
+      await fs.mkdir(uploadDir, { recursive: true });
 
-  // Path traversal defense-in-depth
-  if (!targetPath.startsWith(uploadDir)) {
-    throw new Error("Invalid file storage path.");
+      const safeId = crypto.randomUUID();
+      const safeFileName = `${safeId}${ext}`;
+      const targetPath = path.join(/*turbopackIgnore: true*/ uploadDir, safeFileName);
+
+      if (!targetPath.startsWith(uploadDir)) {
+        throw new Error("Invalid file storage path.");
+      }
+
+      await fs.writeFile(targetPath, buffer);
+      return {
+        url: `/uploads/${safeFileName}`,
+        fileName: safeOriginalName,
+        mimeType: file.type,
+        sizeBytes: file.size,
+      };
+    } catch {
+      // Fall through to data URI if filesystem is read-only
+    }
   }
 
-  const arrayBuffer = await file.arrayBuffer();
-  await fs.writeFile(targetPath, Buffer.from(arrayBuffer));
-
   return {
-    url: `/uploads/${safeFileName}`,
-    fileName: file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 80),
+    url: `data:${file.type};base64,${buffer.toString("base64")}`,
+    fileName: safeOriginalName,
     mimeType: file.type,
     sizeBytes: file.size,
   };

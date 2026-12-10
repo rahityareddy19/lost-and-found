@@ -70,7 +70,8 @@ All AI-assisted results are clearly labeled **"AI-assisted"** and never auto-dec
 - **Vision / Embeddings**: Swap `runImageIntelligenceAgent` in `src/lib/agents/intelligence.ts` with OpenAI Vision (`OPENAI_API_KEY`) or Gemini Multimodal (`GEMINI_API_KEY`).
 - **Cloud Storage**: Swap `saveUploadedImage` in `src/lib/storage.ts` to upload to S3, GCS, or Cloudinary.
 - **Email / Push**: Extend `dispatchNotification` in `src/lib/agents/workflow.ts` with Nodemailer (`SMTP_HOST`) or Web Push.
-- **PostgreSQL**: Change `provider = "postgresql"` in `prisma/schema.prisma` and set `DATABASE_URL` in `.env`.
+- **PostgreSQL**: Change `provider = "postgresql"` in `prisma/schema.prisma` and set `DATABASE_URL` in `.env` (recommended for persistent multi-instance cloud hosting).
+- **Vercel Zero-Config Demo**: If `DATABASE_URL` is omitted on Vercel, `src/lib/prisma.ts` automatically copies `prisma/template.db` into `/tmp/lfd-demo.db` for ephemeral demo usage, and `src/lib/storage.ts` falls back to inline data URIs on read-only serverless filesystems.
 
 ---
 

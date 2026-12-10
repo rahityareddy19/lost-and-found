@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { connection } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getCurrentUser } from "@/lib/auth";
 import { ensureSeeded } from "@/lib/seed";
@@ -11,6 +12,7 @@ import { safeJsonParse } from "@/lib/utils";
 
 export async function GET(req: Request) {
   try {
+    await connection();
     await ensureSeeded();
     const user = await getCurrentUser();
     const url = new URL(req.url);
