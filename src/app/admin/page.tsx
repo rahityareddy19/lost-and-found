@@ -145,7 +145,6 @@ export default function AdminDashboardPage() {
   const isStaffOrAdmin = user?.role === "ADMIN" || user?.role === "STAFF";
 
   const load = useCallback(async () => {
-    setLoading(true);
     try {
       const res = await fetch("/api/admin/overview", { cache: "no-store" });
       if (res.ok) {
@@ -159,8 +158,9 @@ export default function AdminDashboardPage() {
   }, []);
 
   useEffect(() => {
-    if (!authLoading && isStaffOrAdmin) load();
-    else if (!authLoading) setLoading(false);
+    if (!authLoading && isStaffOrAdmin) {
+      void load();
+    }
   }, [authLoading, isStaffOrAdmin, load]);
 
   async function loginAsAdminDemo() {
@@ -209,7 +209,7 @@ export default function AdminDashboardPage() {
     page * PAGE_SIZE
   );
 
-  if (authLoading || loading) {
+  if (authLoading || (isStaffOrAdmin && loading)) {
     return (
       <AppShell>
         <div className="space-y-4">

@@ -70,7 +70,6 @@ function VerifyMatchInner({
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
-    setLoading(true);
     try {
       const res = await fetch(`/api/verify/${matchId}`, { cache: "no-store" });
       if (res.ok) {
@@ -85,9 +84,7 @@ function VerifyMatchInner({
 
   useEffect(() => {
     if (!authLoading && user) {
-      load();
-    } else if (!authLoading && !user) {
-      setLoading(false);
+      void load();
     }
   }, [authLoading, user, load]);
 
@@ -131,7 +128,7 @@ function VerifyMatchInner({
     }
   }
 
-  if (authLoading || loading) {
+  if (authLoading || (user && loading)) {
     return (
       <div className="max-w-3xl mx-auto">
         <SkeletonCard />

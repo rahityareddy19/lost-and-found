@@ -106,7 +106,6 @@ function ItemDetailInner({
   const [busyAction, setBusyAction] = useState(false);
 
   const load = useCallback(async () => {
-    setLoading(true);
     try {
       const res = await fetch(`/api/reports/${id}`, { cache: "no-store" });
       if (res.ok) {
@@ -120,7 +119,7 @@ function ItemDetailInner({
   }, [id]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   async function handleClaimOrContact(action: "CLAIM" | "CONTACT") {

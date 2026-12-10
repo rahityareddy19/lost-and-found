@@ -158,7 +158,7 @@ export async function seedDatabase(forceReset = false): Promise<void> {
       })
     );
   }
-  const [lib, union, eng, rec, secDesk, westDorm, arts] = locations;
+  const [lib, union, eng, rec, , westDorm, arts] = locations;
 
   // 3. Users
   const maya = await prisma.user.create({
@@ -313,7 +313,7 @@ export async function seedDatabase(forceReset = false): Promise<void> {
     distinctiveMarks: "Small brass star pin clipped to the lanyard fabric",
   });
 
-  const lostIdCard = await prisma.lostReport.create({
+  await prisma.lostReport.create({
     data: {
       reportCode: "LST-3109-IDC",
       userId: jordan.id,
@@ -479,7 +479,7 @@ export async function seedDatabase(forceReset = false): Promise<void> {
     include: { campusLocation: true, images: true, attributes: true },
   });
 
-  const lostAirpods = await prisma.lostReport.create({
+  await prisma.lostReport.create({
     data: {
       reportCode: "LST-7218-APD",
       userId: samira.id,
@@ -796,7 +796,7 @@ export async function seedDatabase(forceReset = false): Promise<void> {
     include: { campusLocation: true, images: true, attributes: true },
   });
 
-  const foundKeys = await prisma.foundReport.create({
+  await prisma.foundReport.create({
     data: {
       reportCode: "FND-5108-KEY",
       userId: alex.id,

@@ -82,7 +82,6 @@ export default function MatchCenterPage() {
   const [rejectConfirmId, setRejectConfirmId] = useState<string | null>(null);
 
   const loadMatches = useCallback(async () => {
-    setLoading(true);
     try {
       const res = await fetch(`/api/matches?scope=${scope}`, {
         cache: "no-store",
@@ -97,7 +96,7 @@ export default function MatchCenterPage() {
   }, [scope]);
 
   useEffect(() => {
-    loadMatches();
+    void loadMatches();
   }, [loadMatches]);
 
   async function applyCustomWeights() {

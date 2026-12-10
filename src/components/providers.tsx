@@ -77,16 +77,33 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
   }, []);
 
   useEffect(() => {
-    refreshAuth();
+    let active = true;
+    fetch("/api/auth/me", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        setUser(data.user ?? null);
+        setUnreadNotifications(data.unreadNotifications ?? 0);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setAuthLoading(false);
+      });
+
     const savedTheme =
       typeof window !== "undefined" ? localStorage.getItem("lfd_theme") : null;
     if (savedTheme === "light" || savedTheme === "dark") {
-      setTheme(savedTheme);
       document.documentElement.classList.toggle("dark", savedTheme === "dark");
+      queueMicrotask(() => {
+        if (active) setTheme(savedTheme);
+      });
     } else {
       document.documentElement.classList.add("dark");
     }
-  }, [refreshAuth]);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const toggleTheme = useCallback(() => {
     setTheme((prev) => {

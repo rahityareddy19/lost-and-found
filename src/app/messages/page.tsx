@@ -64,7 +64,6 @@ function MessagesInner() {
   const [blockOpen, setBlockOpen] = useState(false);
 
   const load = useCallback(async () => {
-    setLoading(true);
     try {
       const res = await fetch("/api/messages", { cache: "no-store" });
       if (res.ok) {
@@ -78,8 +77,7 @@ function MessagesInner() {
   }, []);
 
   useEffect(() => {
-    if (!authLoading && user) load();
-    else if (!authLoading && !user) setLoading(false);
+    if (!authLoading && user) void load();
   }, [authLoading, user, load]);
 
   async function sendMessage(text: string) {
@@ -132,7 +130,7 @@ function MessagesInner() {
     }
   }
 
-  if (authLoading || loading) {
+  if (authLoading || (user && loading)) {
     return <SkeletonCard />;
   }
 

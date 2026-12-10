@@ -67,20 +67,18 @@ export default function ReportFoundPage() {
   });
 
   useEffect(() => {
-    setForm((prev) => ({
-      ...prev,
-      dateFound: prev.dateFound || new Date().toISOString().slice(0, 10),
-    }));
     fetch("/api/meta")
       .then((r) => r.json())
       .then((d) => {
+        const today = new Date().toISOString().slice(0, 10);
         if (d.locations?.length) {
           setLocations(d.locations);
-          setForm((prev) => ({
-            ...prev,
-            campusLocationId: prev.campusLocationId || d.locations[0].id,
-          }));
         }
+        setForm((prev) => ({
+          ...prev,
+          dateFound: prev.dateFound || today,
+          campusLocationId: prev.campusLocationId || d.locations?.[0]?.id || "",
+        }));
       })
       .catch(() => {});
   }, []);

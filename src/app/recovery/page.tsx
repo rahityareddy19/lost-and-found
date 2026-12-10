@@ -72,7 +72,6 @@ export default function RecoveryPage() {
   >({});
 
   const load = useCallback(async () => {
-    setLoading(true);
     try {
       const res = await fetch("/api/recovery", { cache: "no-store" });
       if (res.ok) {
@@ -96,8 +95,7 @@ export default function RecoveryPage() {
   }, []);
 
   useEffect(() => {
-    if (!authLoading && user) load();
-    else if (!authLoading && !user) setLoading(false);
+    if (!authLoading && user) void load();
   }, [authLoading, user, load]);
 
   async function updateCase(
@@ -119,7 +117,7 @@ export default function RecoveryPage() {
     load();
   }
 
-  if (authLoading || loading) {
+  if (authLoading || (user && loading)) {
     return (
       <AppShell>
         <div className="space-y-4">

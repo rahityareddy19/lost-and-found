@@ -35,7 +35,6 @@ export default function NotificationsPage() {
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
-    setLoading(true);
     try {
       const res = await fetch(
         `/api/notifications?type=${filterType}&unread=${unreadOnly}`,
@@ -52,8 +51,7 @@ export default function NotificationsPage() {
   }, [filterType, unreadOnly]);
 
   useEffect(() => {
-    if (!authLoading && user) load();
-    else if (!authLoading && !user) setLoading(false);
+    if (!authLoading && user) void load();
   }, [authLoading, user, load]);
 
   async function markRead(id?: string, markAll = false) {
@@ -69,7 +67,7 @@ export default function NotificationsPage() {
     }
   }
 
-  if (authLoading || loading) {
+  if (authLoading || (user && loading)) {
     return (
       <AppShell>
         <div className="space-y-4">

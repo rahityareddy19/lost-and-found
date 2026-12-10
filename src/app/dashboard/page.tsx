@@ -76,7 +76,6 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
 
   const loadDashboard = useCallback(async () => {
-    setLoading(true);
     try {
       const res = await fetch("/api/dashboard", { cache: "no-store" });
       if (res.ok) {
@@ -90,12 +89,8 @@ export default function DashboardPage() {
   }, []);
 
   useEffect(() => {
-    if (!authLoading) {
-      if (user) {
-        loadDashboard();
-      } else {
-        setLoading(false);
-      }
+    if (!authLoading && user) {
+      void loadDashboard();
     }
   }, [authLoading, user, loadDashboard]);
 
@@ -111,7 +106,7 @@ export default function DashboardPage() {
     }
   }
 
-  if (authLoading || loading) {
+  if (authLoading || (user && loading)) {
     return (
       <AppShell>
         <div className="space-y-6">
