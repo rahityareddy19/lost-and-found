@@ -6,35 +6,84 @@ An AI-powered, privacy-first campus Lost & Found platform built with **Next.js 1
 
 ---
 
-## Quick Start (One Command)
+## Chosen Vertical
 
-1. Install dependencies (if not already installed):
+**Campus & University Lost-and-Found Operations** — Built around three real campus personas:
+- **Students who lost high-value or essential items** (laptops, ID cards, headphones, wallets) needing fast, trustworthy matching without exposing personal details publicly.
+- **Student finders and volunteers** who want a safe way to log found items, seal private ownership clues, and arrange pickups at staffed campus hubs.
+- **Campus Safety & Administrative Staff** who review borderline claims, moderate listings, manage Safe Handover Hubs, inspect agentic audit trails, and export compliance reports.
+
+---
+
+## Approach and Logic
+
+Instead of a static bulletin board, **Lost & Found Detective** operates as an explainable, privacy-preserving multi-agent pipeline (`src/lib/agents/intelligence.ts` & `src/lib/agents/workflow.ts`):
+
+1. **Intake Agent**: Classifies item categories, extracts keywords & structured `ItemAttribute` rows, detects missing fields, and suggests description improvements.
+2. **Image Intelligence Agent**: Analyses uploaded images (`POST /api/uploads`) to extract tags, colors, brands, and a 16-dimensional visual signature vector. Automatically upgrades to **Google Gemini Vision (`gemini-2.5-flash`)** when `GEMINI_API_KEY` is configured, and falls back seamlessly to local deterministic analysis when offline.
+3. **Matching Agent**: Evaluates lost vs. found candidates across 7 configurable weighted factors (`DEFAULT_MATCH_WEIGHTS`):
+   - Image similarity (`30%`)
+   - Category match (`15%`)
+   - Color / brand / model (`15%`)
+   - Description similarity (`15%`)
+   - Time proximity (`10%`)
+   - Campus geographic proximity via Haversine distance (`10%`)
+   - Distinctive attributes (`5%`)
+   All matches are clearly labeled **"AI-assisted"** and never auto-declare ownership.
+4. **Verification Agent**: Generates challenge questions from the finder's sealed `privateVerification` notes (which are never returned to client APIs), scores claimant answers (`VERIFIED >= 70%`, `NEEDS_MANUAL_REVIEW 40–69%`, `NOT_VERIFIED < 40%`), enforces sliding-window rate limiting, and escalates uncertain claims to campus staff.
+5. **Notification Agent**: Creates deduplicated in-app alerts and records simulated email/push dispatch events in `AuditLog`.
+6. **Recovery Coordinator Agent**: Guides owner and finder through a 6-stage workflow (`MATCH_IDENTIFIED` -> `VERIFICATION_PENDING` -> `OWNERSHIP_VERIFIED` -> `HANDOVER_ARRANGED` -> `ITEM_RETURNED` -> `CASE_CLOSED`) with staffed Safe Hub recommendations and dual-party confirmation.
+7. **Trust & Safety Agent**: Blocks external payment/scam phrasing and abuse in messaging, warns on raw PII leakage, enforces rate limits, and routes flagged reports to the Admin Safety queue.
+
+---
+
+## How the Solution Works
+
+1. **Report Submission (`/report/lost`, `/report/found`)**: Multi-step wizards capture structured details, interactive campus map pins, multi-image uploads, and privacy preferences. Submitting immediately triggers Intake, Image, Matching, and Notification agents.
+2. **Discovery & Match Center (`/browse`, `/items/[id]`, `/matches`)**: Users filter by category, location, color, brand, date range, distance, and match confidence. The AI Match Center displays side-by-side comparisons, explanation chips, expandable 7-factor score bars, and a live weight-tuning drawer.
+3. **Private Verification (`/verify/[matchId]`)**: Claimants answer generated questions without seeing expected keywords; attempts are rate-limited and audited.
+4. **Safe Messaging & Recovery (`/messages`, `/recovery`)**: Verified parties coordinate pickup at recommended Campus Safe Hubs (e.g., Main Campus Security Desk, Student Union) without exposing personal phone/email addresses, and confirm handover on both sides.
+5. **Staff & Admin Console (`/admin`)**: Provides KPI metrics, Recharts analytics (by category, location, and weekly recovery trends), manual claim review, report moderation, manual report linking, location management, user role controls, audit logs, and CSV export (`/api/admin/export`).
+
+---
+
+## Assumptions Made
+
+- **Advisory AI**: AI-assisted match scores and image tags guide human verification and never automatically grant ownership.
+- **Zero-Config Demo Portability**: Local runs default to SQLite (`prisma/dev.db`) and auto-seed realistic demo personas/items if empty. On read-only serverless platforms like Vercel (when `DATABASE_URL` is unset), `src/lib/prisma.ts` atomically copies `prisma/template.db` into `/tmp/lfd-demo.db` for ephemeral demo usage, and `src/lib/storage.ts` uses inline base64 data URIs for uploaded images. For persistent multi-instance cloud deployments, switch `provider = "postgresql"` in `prisma/schema.prisma` and configure `DATABASE_URL`.
+- **Optional External Integrations**: `GEMINI_API_KEY` (real Vision), Google SSO, and SMTP email/push notifications are abstracted so the full workflow works reliably without external API keys.
+
+---
+
+## Quick Start
+
+1. Install dependencies:
    ```bash
    npm install
    ```
-2. Push the database schema and load realistic demo data:
+2. Copy `.env.example` to `.env` (optional locally; defaults work out of the box), push the schema, and seed demo data:
    ```bash
    npx prisma db push
    npm run db:seed
    ```
-   *(The app also auto-seeds on first API request if the database is empty.)*
-3. Start the application:
+3. Start the app:
    ```bash
    npm run dev
    ```
    Open [http://localhost:3000](http://localhost:3000).
 
-For production:
+### Validation & Tests
 ```bash
-npm run build
-npm start
+npm test        # Unit & security tests for all agents, matching weights, rate limiter, and session tokens
+npm run lint    # ESLint checks
+npm run build   # TypeScript + Next.js 16 production build
 ```
 
 ---
 
 ## Demo Mode & Preloaded Accounts
 
-Demo Mode is enabled by default (`NEXT_PUBLIC_DEMO_MODE="true"`). You can sign in with **1-click Demo Buttons** on `/auth/login` or manually with:
+Demo Mode is enabled by default (`NEXT_PUBLIC_DEMO_MODE="true"`). Sign in with **1-click Demo Buttons** on `/auth/login` or manually:
 
 | Persona | Email | Password | Preloaded Context |
 | --- | --- | --- | --- |
@@ -46,40 +95,11 @@ Demo Mode is enabled by default (`NEXT_PUBLIC_DEMO_MODE="true"`). You can sign i
 
 ---
 
-## Agentic Workflow & Simulated vs. External AI
-
-The platform models seven cooperating logical agents in `src/lib/agents/intelligence.ts` and `src/lib/agents/workflow.ts`:
-
-1. **Intake Agent**: Classifies item categories, extracts keywords & structured `ItemAttribute` rows, detects missing fields, and calculates metadata completeness.
-2. **Image Intelligence Agent**: Scans uploaded images (`POST /api/uploads`), extracts tags, color, category, brand hints, and generates a 16-dimensional visual signature vector for similarity comparison.
-3. **Matching Agent**: Computes an explainable weighted confidence score (`0–100%`) across 7 configurable weights:
-   - Image similarity (`30%`)
-   - Category match (`15%`)
-   - Color / brand / model (`15%`)
-   - Description similarity (`15%`)
-   - Time proximity (`10%`)
-   - Location proximity (`10%`)
-   - Distinctive attributes (`5%`)
-4. **Verification Agent**: Generates private ownership questions from sealed finder details (never exposed to claimants), scores answers, enforces attempt rate limiting, and escalates uncertain cases (`40–69%`) to campus staff.
-5. **Notification Agent**: Creates deduplicated in-app notifications and logs simulated email/push delivery events.
-6. **Recovery Coordinator Agent**: Guides owner and finder through a 6-stage timeline (`MATCH_IDENTIFIED` -> `VERIFICATION_PENDING` -> `OWNERSHIP_VERIFIED` -> `HANDOVER_ARRANGED` -> `ITEM_RETURNED` -> `CASE_CLOSED`) with staffed Campus Safe Hub recommendations and dual-party confirmation.
-7. **Trust & Safety Agent**: Detects PII leakage (raw emails/phones), abusive or payment-scam phrasing, rate-limits claims/messages, and queues flags for staff review.
-
-### Connecting Real External AI & Services
-All AI-assisted results are clearly labeled **"AI-assisted"** and never auto-declare ownership. To plug in real cloud AI or notification providers:
-- **Vision / Embeddings**: Swap `runImageIntelligenceAgent` in `src/lib/agents/intelligence.ts` with OpenAI Vision (`OPENAI_API_KEY`) or Gemini Multimodal (`GEMINI_API_KEY`).
-- **Cloud Storage**: Swap `saveUploadedImage` in `src/lib/storage.ts` to upload to S3, GCS, or Cloudinary.
-- **Email / Push**: Extend `dispatchNotification` in `src/lib/agents/workflow.ts` with Nodemailer (`SMTP_HOST`) or Web Push.
-- **PostgreSQL**: Change `provider = "postgresql"` in `prisma/schema.prisma` and set `DATABASE_URL` in `.env` (recommended for persistent multi-instance cloud hosting).
-- **Vercel Zero-Config Demo**: If `DATABASE_URL` is omitted on Vercel, `src/lib/prisma.ts` automatically copies `prisma/template.db` into `/tmp/lfd-demo.db` for ephemeral demo usage, and `src/lib/storage.ts` falls back to inline data URIs on read-only serverless filesystems.
-
----
-
 ## API Reference
 
 - `GET /api/meta` — Institutions, campus locations, and aggregate platform stats.
-- `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/demo-login`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/forgot-password`, `POST /api/auth/verify-email` — Cookie-signed session auth.
-- `POST /api/uploads` — Authenticated multipart image upload + Image Intelligence scan.
+- `POST /api/auth/signup`, `POST /api/auth/login`, `POST /api/auth/demo-login`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/forgot-password`, `POST /api/auth/verify-email` — Signed HTTP-only cookie auth.
+- `POST /api/uploads` — Authenticated multipart image upload + Image Intelligence scan (optional Gemini Vision).
 - `POST /api/agents/intake` — Live Intake Agent preview for multi-step forms.
 - `GET /api/reports` — Filtered, sorted, privacy-safe Lost/Found marketplace feed.
 - `POST /api/reports/lost`, `POST /api/reports/found` — Submit reports and trigger the agentic pipeline.
