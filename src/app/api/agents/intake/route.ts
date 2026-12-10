@@ -1,31 +1,17 @@
 import { NextResponse } from "next/server";
 import { runIntakeAgent } from "@/lib/agents/intelligence";
-import { handleApiError } from "@/lib/api-helpers";
+import { intakePreviewSchema } from "@/lib/validation";
+import { enforceRateLimit, getClientIp, parseJsonBody, withApiHandler } from "@/lib/api-helpers";
 
-export async function POST(req: Request) {
-  try {
-    const body = (await req.json()) as {
-      title?: string;
-      category?: string;
-      description?: string;
-      brand?: string;
-      model?: string;
-      color?: string;
-      distinctiveMarks?: string;
-    };
-
-    const result = runIntakeAgent({
-      title: body.title || "",
-      category: body.category || "Other",
-      description: body.description || "",
-      brand: body.brand,
-      model: body.model,
-      color: body.color,
-      distinctiveMarks: body.distinctiveMarks,
-    });
-
-    return NextResponse.json(result);
-  } catch (err) {
-    return handleApiError(err);
-  }
-}
+/**
+ * POST /api/agents/intake: live Intake Agent preview for a report draft.
+ *
+ * Deliberately public: the lost-item form shows completeness tips before the
+ * reporter signs in. It is pure computation (no database access), bounded by
+ * schema length limits and rate limited per IP.
+ */
+export const POST = withApiHandler(async (req) => {
+  enforceRateLimit("intakePreview", getClientIp(req));
+  const draft = await parseJsonBody(req, intakePreviewSchema);
+  return NextResponse.json(runIntakeAgent(draft));
+});

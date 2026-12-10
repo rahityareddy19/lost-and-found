@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
+import type { Prisma, RecoveryCase, VerificationAttempt } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requireUser } from "@/lib/auth";
-import { verificationSubmitSchema } from "@/lib/validation";
+import { requireUser, type CurrentUser } from "@/lib/auth";
+import { HttpError, enforceRateLimit, parseJsonBody, withApiHandler } from "@/lib/api-helpers";
+import { badRequest, conflict, forbidden, notFound } from "@/lib/errors";
+import { idSchema, verificationSubmitSchema } from "@/lib/validation";
 import { evaluateVerificationAnswers } from "@/lib/agents/intelligence";
 import {
   dispatchNotification,
@@ -10,55 +13,126 @@ import {
   recordAgentLog,
   serializeReportPublic,
 } from "@/lib/agents/workflow";
-import { checkRateLimit } from "@/lib/rate-limit";
-import { handleApiError } from "@/lib/api-helpers";
+import {
+  AGENT_NAMES,
+  NOTIFICATION_TYPE,
+  VERIFICATION_OUTCOME,
+  type VerificationOutcome,
+} from "@/lib/constants";
+import {
+  canViewMatch,
+  isMatchFinder,
+  isMatchOwner,
+  isMatchParticipant,
+  isStaff,
+} from "@/lib/policy";
+import {
+  VERIFIABLE_MATCH_STATUSES,
+  canAttemptVerification,
+  getMatchStatusAfterVerification,
+} from "@/lib/state-machines";
+import {
+  RECOVERY_CASE_SUMMARY_SELECT,
+  ensureMatchConversation,
+  notifyStaff,
+  transitionMatchStatus,
+} from "@/lib/match-service";
 import { safeJsonParse } from "@/lib/utils";
 
-export async function GET(
-  _req: Request,
-  context: { params: Promise<{ matchId: string }> }
-) {
-  try {
+interface VerifyRouteContext {
+  params: Promise<{ matchId: string }>;
+}
+
+const HTTP_TOO_MANY_REQUESTS = 429;
+/** Most recent attempts shown in the verification history. */
+const ATTEMPT_HISTORY_LIMIT = 20;
+const VERIFICATION_LIMIT_MESSAGE =
+  "Maximum verification attempts reached for security. Please try again later or request staff review.";
+
+/** Question fields safe for clients: `expectedKeywords` is NEVER returned. */
+const SAFE_QUESTION_SELECT = {
+  id: true,
+  questionText: true,
+  hint: true,
+  orderIndex: true,
+} satisfies Prisma.VerificationQuestionSelect;
+
+const ATTEMPT_SELECT = {
+  id: true,
+  score: true,
+  outcome: true,
+  aiEvaluation: true,
+  reviewNotes: true,
+  createdAt: true,
+} satisfies Prisma.VerificationAttemptSelect;
+
+/** Finder fields the Verification Agent needs to (re)generate questions. */
+const QUESTION_SOURCE_SELECT = {
+  userId: true,
+  title: true,
+  category: true,
+  privateVerification: true,
+  visibleDetails: true,
+  locationDetails: true,
+} satisfies Prisma.FoundReportSelect;
+
+const SUBMIT_INCLUDE = {
+  lostReport: { select: { userId: true, title: true } },
+  foundReport: { select: QUESTION_SOURCE_SELECT },
+  verificationQuestions: { select: { id: true, expectedKeywords: true } },
+} satisfies Prisma.PotentialMatchInclude;
+
+type SubmitMatch = Prisma.PotentialMatchGetPayload<{ include: typeof SUBMIT_INCLUDE }>;
+
+const CLAIMANT_TITLES: Record<VerificationOutcome, string> = {
+  [VERIFICATION_OUTCOME.VERIFIED]: "Ownership verified!",
+  [VERIFICATION_OUTCOME.NEEDS_MANUAL_REVIEW]: "Verification sent for staff review",
+  [VERIFICATION_OUTCOME.NOT_VERIFIED]: "Verification not confirmed",
+};
+
+function buildViewInclude(user: CurrentUser) {
+  return {
+    lostReport: { include: { campusLocation: true, images: true } },
+    foundReport: { include: { campusLocation: true, images: true } },
+    verificationQuestions: { orderBy: { orderIndex: "asc" }, select: SAFE_QUESTION_SELECT },
+    // Claimants see their own attempts; staff see every attempt for review.
+    verificationAttempts: {
+      where: isStaff(user) ? {} : { claimantId: user.id },
+      orderBy: { createdAt: "desc" },
+      take: ATTEMPT_HISTORY_LIMIT,
+      select: ATTEMPT_SELECT,
+    },
+    recoveryCase: { select: RECOVERY_CASE_SUMMARY_SELECT },
+  } satisfies Prisma.PotentialMatchInclude;
+}
+
+/**
+ * Verification challenge for a match: safe question text, the caller's
+ * attempt history and whether they may submit. Participants and staff only.
+ */
+export const GET = withApiHandler<VerifyRouteContext>(
+  async (_req: Request, ctx: VerifyRouteContext): Promise<Response> => {
     const user = await requireUser();
-    const { matchId } = await context.params;
+    const matchId = idSchema.parse((await ctx.params).matchId);
 
     const match = await prisma.potentialMatch.findUnique({
       where: { id: matchId },
-      include: {
-        lostReport: { include: { campusLocation: true, images: true } },
-        foundReport: { include: { campusLocation: true, images: true } },
-        verificationQuestions: { orderBy: { orderIndex: "asc" } },
-        verificationAttempts: {
-          where:
-            user.role === "ADMIN" || user.role === "STAFF"
-              ? {}
-              : { claimantId: user.id },
-          orderBy: { createdAt: "desc" },
-        },
-        recoveryCase: { select: { id: true, caseCode: true, stage: true } },
-      },
+      include: buildViewInclude(user),
     });
+    if (!match) throw notFound("Match not found.");
+    if (!canViewMatch(user, match)) throw forbidden("You do not have access to this match.");
 
-    if (!match) {
-      return NextResponse.json({ error: "Match not found" }, { status: 404 });
-    }
-
-    if (match.verificationQuestions.length === 0) {
+    let questions = match.verificationQuestions;
+    if (questions.length === 0) {
       await ensureQuestionsForMatch(match.id, match.foundReport);
+      questions = await prisma.verificationQuestion.findMany({
+        where: { matchId },
+        orderBy: { orderIndex: "asc" },
+        select: SAFE_QUESTION_SELECT,
+      });
     }
 
-    const questions = await prisma.verificationQuestion.findMany({
-      where: { matchId },
-      orderBy: { orderIndex: "asc" },
-      // IMPORTANT: NEVER return expectedKeywords to the client!
-      select: {
-        id: true,
-        questionText: true,
-        hint: true,
-        orderIndex: true,
-      },
-    });
-
+    const access = { viewer: user, isMatchParticipant: isMatchParticipant(user, match) };
     return NextResponse.json({
       match: {
         id: match.id,
@@ -66,186 +140,184 @@ export async function GET(
         confidenceLabel: match.confidenceLabel,
         status: match.status,
         reasons: safeJsonParse<string[]>(match.reasons, []),
-        lostReport: serializeReportPublic(match.lostReport, "LOST", {
-          date: match.lostReport.dateLost,
-        }),
-        foundReport: serializeReportPublic(match.foundReport, "FOUND", {
-          date: match.foundReport.dateFound,
-          custodyLocation: match.foundReport.custodyLocation,
-        }),
+        lostReport: serializeReportPublic(
+          match.lostReport,
+          "LOST",
+          { date: match.lostReport.dateLost },
+          access
+        ),
+        // The serializer withholds custody details from anyone but participants and staff.
+        foundReport: serializeReportPublic(
+          match.foundReport,
+          "FOUND",
+          { date: match.foundReport.dateFound, custodyLocation: match.foundReport.custodyLocation },
+          access
+        ),
         recoveryCase: match.recoveryCase,
       },
       questions,
-      attempts: match.verificationAttempts.map((a) => ({
-        id: a.id,
-        score: a.score,
-        outcome: a.outcome,
-        aiEvaluation: a.aiEvaluation,
-        reviewNotes: a.reviewNotes,
-        createdAt: a.createdAt,
-      })),
+      attempts: match.verificationAttempts,
+      canSubmit: isMatchOwner(user, match) && canAttemptVerification(match.status),
     });
-  } catch (err) {
-    return handleApiError(err);
+  }
+);
+
+/** Only the lost-report owner may answer, and only while the match is undecided. */
+function assertCanSubmit(user: CurrentUser, match: SubmitMatch): void {
+  if (isMatchFinder(user, match)) {
+    throw forbidden("The finder cannot verify ownership of their own found report.");
+  }
+  if (!isMatchOwner(user, match)) {
+    throw forbidden(
+      "Only the person who reported this item lost can answer its verification questions."
+    );
+  }
+  if (!canAttemptVerification(match.status)) {
+    throw conflict(
+      `This match is ${match.status.toLowerCase()}; no further verification attempts are accepted.`
+    );
   }
 }
 
-export async function POST(
-  req: Request,
-  context: { params: Promise<{ matchId: string }> }
-) {
+/**
+ * Per-claimant and global per-match budgets. Applied after the ownership
+ * check so outsiders cannot exhaust the owner's attempts.
+ */
+async function enforceVerificationBudget(user: CurrentUser, matchId: string): Promise<void> {
   try {
-    const user = await requireUser();
-    const { matchId } = await context.params;
-
-    // Rate limit verification attempts to prevent brute-force guessing
-    const rl = checkRateLimit(`verify:${matchId}:${user.id}`, 4, 15 * 60 * 1000);
-    if (!rl.allowed) {
+    enforceRateLimit("verification", `${user.id}:${matchId}`, VERIFICATION_LIMIT_MESSAGE);
+    enforceRateLimit("verificationMatch", matchId, VERIFICATION_LIMIT_MESSAGE);
+  } catch (err) {
+    if (err instanceof HttpError && err.status === HTTP_TOO_MANY_REQUESTS) {
       await recordAgentLog({
         actorId: user.id,
-        agentName: "SAFETY_AGENT",
+        agentName: AGENT_NAMES.SAFETY,
         action: "VERIFICATION_RATE_LIMITED",
         entityType: "PotentialMatch",
         entityId: matchId,
         summary: `Trust & Safety Agent blocked repeated verification attempts by ${user.name}.`,
       });
-      return NextResponse.json(
-        {
-          error: `Maximum verification attempts reached for security. Try again in ${Math.ceil(rl.retryAfterSeconds / 60)} minutes or request staff review.`,
-        },
-        { status: 429 }
-      );
     }
+    throw err;
+  }
+}
 
-    const body = await req.json();
-    const parsed = verificationSubmitSchema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: parsed.error.issues[0]?.message || "Invalid verification submission" },
-        { status: 400 }
-      );
-    }
+/** Every answer must target one of this match's questions, at most once. */
+function assertAnswersMatchQuestions(
+  answers: Array<{ questionId: string }>,
+  questionIds: ReadonlySet<string>
+): void {
+  const answered = new Set(answers.map((a) => a.questionId));
+  if (answered.size !== answers.length) {
+    throw badRequest("Answer each verification question only once.");
+  }
+  if (answers.some((a) => !questionIds.has(a.questionId))) {
+    throw badRequest("Each answer must belong to one of this match's verification questions.");
+  }
+}
+
+/** Opens recovery and safe messaging, and tells the finder, after a verified attempt. */
+async function onVerified(match: SubmitMatch, score: number): Promise<RecoveryCase | null> {
+  const recoveryCase = await ensureRecoveryCaseForMatch(match.id);
+  await ensureMatchConversation(
+    match,
+    `Verification Agent confirmed ownership (${score}%). Safe messaging is now open to coordinate handover at a Campus Safe Hub.`
+  );
+  await dispatchNotification({
+    userId: match.foundReport.userId,
+    type: NOTIFICATION_TYPE.VERIFICATION_RESULT,
+    title: "Owner verified for your found item",
+    message: `Verification Agent confirmed ownership for "${match.foundReport.title}". Coordinate safe handover now.`,
+    linkUrl: recoveryCase ? `/recovery/${recoveryCase.id}` : "/recovery",
+  });
+  return recoveryCase;
+}
+
+async function runOutcomeSideEffects(
+  user: CurrentUser,
+  match: SubmitMatch,
+  attempt: VerificationAttempt
+): Promise<RecoveryCase | null> {
+  if (attempt.outcome === VERIFICATION_OUTCOME.VERIFIED) {
+    return onVerified(match, attempt.score);
+  }
+  if (attempt.outcome === VERIFICATION_OUTCOME.NEEDS_MANUAL_REVIEW) {
+    await notifyStaff({
+      title: "Ownership verification needs manual review",
+      message: `Claimant ${user.name} scored ${attempt.score}% on "${match.foundReport.title}".`,
+      linkUrl: "/admin",
+      dedupeKey: (staffId) => `admin-review-${attempt.id}-${staffId}`,
+    });
+  }
+  return null;
+}
+
+/**
+ * Scores the owner's answers with the Verification Agent, records the attempt
+ * and advances the match (never downgrading a decided match).
+ */
+export const POST = withApiHandler<VerifyRouteContext>(
+  async (req: Request, ctx: VerifyRouteContext): Promise<Response> => {
+    const user = await requireUser();
+    const matchId = idSchema.parse((await ctx.params).matchId);
+    const { answers } = await parseJsonBody(req, verificationSubmitSchema);
 
     const match = await prisma.potentialMatch.findUnique({
       where: { id: matchId },
-      include: {
-        lostReport: true,
-        foundReport: true,
-        verificationQuestions: { orderBy: { orderIndex: "asc" } },
-      },
+      include: SUBMIT_INCLUDE,
     });
-    if (!match) {
-      return NextResponse.json({ error: "Match not found" }, { status: 404 });
-    }
+    if (!match) throw notFound("Match not found.");
+    assertCanSubmit(user, match);
+    await enforceVerificationBudget(user, match.id);
 
-    if (match.foundReport.userId === user.id && user.role !== "ADMIN") {
-      return NextResponse.json(
-        { error: "The finder cannot verify ownership of their own found report." },
-        { status: 403 }
-      );
+    if (match.verificationQuestions.length === 0) {
+      await ensureQuestionsForMatch(match.id, match.foundReport);
+      throw conflict("Verification questions were just prepared. Reload the page and answer them.");
     }
-
-    const questionsWithKeywords = match.verificationQuestions.map((q) => ({
+    const questions = match.verificationQuestions.map((q) => ({
       id: q.id,
       expectedKeywords: safeJsonParse<string[]>(q.expectedKeywords, []),
     }));
+    assertAnswersMatchQuestions(answers, new Set(questions.map((q) => q.id)));
 
-    const evaluation = evaluateVerificationAnswers(
-      questionsWithKeywords,
-      parsed.data.answers
-    );
+    const evaluation = evaluateVerificationAnswers(questions, answers);
+    const nextStatus = getMatchStatusAfterVerification(match.status, evaluation.outcome);
 
-    const attempt = await prisma.verificationAttempt.create({
-      data: {
-        matchId,
-        claimantId: user.id,
-        answersJson: JSON.stringify(parsed.data.answers),
-        score: evaluation.score,
-        outcome: evaluation.outcome,
-        aiEvaluation: evaluation.aiEvaluation,
-      },
-    });
-
-    const newMatchStatus =
-      evaluation.outcome === "VERIFIED"
-        ? "VERIFIED"
-        : evaluation.outcome === "NEEDS_MANUAL_REVIEW"
-        ? "MANUAL_REVIEW"
-        : "VERIFYING";
-
-    await prisma.potentialMatch.update({
-      where: { id: matchId },
-      data: { status: newMatchStatus },
-    });
-
-    let recoveryCase = null;
-    if (evaluation.outcome === "VERIFIED") {
-      recoveryCase = await ensureRecoveryCaseForMatch(matchId);
-      // Create privacy-safe conversation if not already created
-      const existingConv = await prisma.conversation.findFirst({
-        where: { matchId },
+    // Record the attempt and move the match atomically; a concurrent decision
+    // (e.g. staff approval) makes the compare-and-set fail and rolls back.
+    const attempt = await prisma.$transaction(async (tx) => {
+      const created = await tx.verificationAttempt.create({
+        data: {
+          matchId: match.id,
+          claimantId: user.id,
+          answersJson: JSON.stringify(answers),
+          score: evaluation.score,
+          outcome: evaluation.outcome,
+          aiEvaluation: evaluation.aiEvaluation,
+        },
       });
-      if (!existingConv) {
-        await prisma.conversation.create({
-          data: {
-            matchId,
-            participantOneId: match.lostReport.userId,
-            participantTwoId: match.foundReport.userId,
-            subject: `Recovery: ${match.lostReport.title}`,
-            messages: {
-              create: {
-                body: `Verification Agent confirmed ownership (${evaluation.score}%). Safe messaging is now open to coordinate handover at a Campus Safe Hub.`,
-                isSystem: true,
-              },
-            },
-          },
-        });
-      }
-      await dispatchNotification({
-        userId: match.foundReport.userId,
-        type: "VERIFICATION_RESULT",
-        title: "Owner verified for your found item",
-        message: `Verification Agent confirmed ownership for "${match.foundReport.title}". Coordinate safe handover now.`,
-        linkUrl: `/recovery/${recoveryCase?.id}`,
-      });
-    } else if (evaluation.outcome === "NEEDS_MANUAL_REVIEW") {
-      const admins = await prisma.user.findMany({
-        where: { role: { in: ["ADMIN", "STAFF"] } },
-        select: { id: true },
-      });
-      for (const adm of admins) {
-        await dispatchNotification({
-          userId: adm.id,
-          type: "ADMIN_REVIEW",
-          title: "Ownership verification needs manual review",
-          message: `Claimant ${user.name} scored ${evaluation.score}% on "${match.foundReport.title}".`,
-          linkUrl: `/admin`,
-          dedupeKey: `admin-review-${attempt.id}-${adm.id}`,
-        });
-      }
-    }
-
-    await dispatchNotification({
-      userId: user.id,
-      type: "VERIFICATION_RESULT",
-      title:
-        evaluation.outcome === "VERIFIED"
-          ? "Ownership verified!"
-          : evaluation.outcome === "NEEDS_MANUAL_REVIEW"
-          ? "Verification sent for staff review"
-          : "Verification not confirmed",
-      message: evaluation.aiEvaluation,
-      linkUrl: recoveryCase ? `/recovery/${recoveryCase.id}` : `/verify/${matchId}`,
+      await transitionMatchStatus(match.id, VERIFIABLE_MATCH_STATUSES, nextStatus, tx);
+      return created;
     });
 
-    await recordAgentLog({
-      actorId: user.id,
-      agentName: "VERIFICATION_AGENT",
-      action: `VERIFICATION_${evaluation.outcome}`,
-      entityType: "VerificationAttempt",
-      entityId: attempt.id,
-      summary: `Verification Agent scored attempt ${evaluation.score}% (${evaluation.outcome}) for match ${matchId}.`,
-    });
+    const recoveryCase = await runOutcomeSideEffects(user, match, attempt);
+    await Promise.all([
+      dispatchNotification({
+        userId: user.id,
+        type: NOTIFICATION_TYPE.VERIFICATION_RESULT,
+        title: CLAIMANT_TITLES[evaluation.outcome],
+        message: evaluation.aiEvaluation,
+        linkUrl: recoveryCase ? `/recovery/${recoveryCase.id}` : `/verify/${match.id}`,
+      }),
+      recordAgentLog({
+        actorId: user.id,
+        agentName: AGENT_NAMES.VERIFICATION,
+        action: `VERIFICATION_${evaluation.outcome}`,
+        entityType: "VerificationAttempt",
+        entityId: attempt.id,
+        summary: `Verification Agent scored attempt ${evaluation.score}% (${evaluation.outcome}) for match ${match.id}.`,
+      }),
+    ]);
 
     return NextResponse.json({
       attempt: {
@@ -256,9 +328,7 @@ export async function POST(
         createdAt: attempt.createdAt,
       },
       recoveryCase,
-      remainingAttempts: rl.remaining,
+      matchStatus: nextStatus,
     });
-  } catch (err) {
-    return handleApiError(err);
   }
-}
+);

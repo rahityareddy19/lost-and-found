@@ -1,76 +1,91 @@
 import { NextResponse } from "next/server";
-import crypto from "crypto";
+import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { forgotPasswordSchema, resetPasswordSchema } from "@/lib/validation";
 import { hashPassword } from "@/lib/auth";
-import { handleApiError } from "@/lib/api-helpers";
+import { PASSWORD_RESET_TTL_MS, createOneTimeToken, hashOneTimeToken } from "@/lib/auth-tokens";
+import { isDemoMode } from "@/lib/env";
+import { badRequest } from "@/lib/errors";
+import { forgotPasswordSchema, resetPasswordSchema } from "@/lib/validation";
+import { enforceRateLimit, getClientIp, parseJsonBody, withApiHandler } from "@/lib/api-helpers";
+import { NO_STORE_HEADERS } from "../_lib/session-user";
 
-export async function POST(req: Request) {
-  try {
-    const body = await req.json();
-    if ("newPassword" in body) {
-      const parsed = resetPasswordSchema.safeParse(body);
-      if (!parsed.success) {
-        return NextResponse.json(
-          { error: parsed.error.issues[0]?.message || "Invalid reset request" },
-          { status: 400 }
-        );
-      }
-      const user = await prisma.user.findFirst({
-        where: {
-          resetToken: parsed.data.token,
-          resetTokenExpiry: { gt: new Date() },
-        },
-      });
-      if (!user) {
-        return NextResponse.json(
-          { error: "Reset token is invalid or expired." },
-          { status: 400 }
-        );
-      }
-      await prisma.user.update({
-        where: { id: user.id },
-        data: {
-          passwordHash: await hashPassword(parsed.data.newPassword),
-          resetToken: null,
-          resetTokenExpiry: null,
-        },
-      });
-      return NextResponse.json({ message: "Password updated! You can now sign in." });
-    }
+/** Same wording whether or not the account exists, to prevent enumeration. */
+const RESET_REQUESTED_MESSAGE =
+  "If an account exists for that email, a password reset link has been sent.";
+const RESET_COMPLETE_MESSAGE = "Password updated! You can now sign in.";
+const INVALID_TOKEN_MESSAGE = "Reset token is invalid or expired.";
+const TOO_MANY_REQUESTS_MESSAGE = "Too many password reset attempts. Please try again later.";
 
-    const parsed = forgotPasswordSchema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: parsed.error.issues[0]?.message || "Invalid email" },
-        { status: 400 }
-      );
-    }
+/** Either step of the flow; the presence of `newPassword` selects the step. */
+const passwordResetBodySchema = z.record(z.string(), z.unknown());
 
-    const user = await prisma.user.findUnique({
-      where: { email: parsed.data.email },
-    });
-    if (!user) {
-      return NextResponse.json({
-        message: "If that campus email exists, a simulated reset link has been generated.",
-        demoResetToken: null,
-      });
-    }
+/**
+ * Step 1: issue a reset token. The response is identical for unknown emails.
+ * The raw token is only echoed for seeded demo personas in demo mode (their
+ * passwords are public anyway); real accounts receive it by email only.
+ */
+async function requestReset(email: string): Promise<NextResponse> {
+  const { token, tokenHash } = createOneTimeToken();
+  const user = await prisma.user.findUnique({
+    where: { email },
+    select: { id: true, isDemo: true },
+  });
 
-    const resetToken = crypto.randomBytes(16).toString("hex");
+  if (user) {
     await prisma.user.update({
       where: { id: user.id },
       data: {
-        resetToken,
-        resetTokenExpiry: new Date(Date.now() + 30 * 60 * 1000),
+        resetToken: tokenHash,
+        resetTokenExpiry: new Date(Date.now() + PASSWORD_RESET_TTL_MS),
       },
     });
-
-    return NextResponse.json({
-      message: "Demo password reset token generated (email delivery simulated).",
-      demoResetToken: resetToken,
-    });
-  } catch (err) {
-    return handleApiError(err);
   }
+
+  const revealToken = Boolean(user?.isDemo) && isDemoMode();
+  return NextResponse.json(
+    { message: RESET_REQUESTED_MESSAGE, demoResetToken: revealToken ? token : null },
+    { headers: NO_STORE_HEADERS }
+  );
 }
+
+/**
+ * Step 2: redeem a token. Lookup is by digest and expiry, and the update is
+ * conditional on the same digest so a token can only ever be used once.
+ */
+async function applyReset(token: string, newPassword: string): Promise<NextResponse> {
+  const tokenHash = hashOneTimeToken(token);
+  const user = await prisma.user.findFirst({
+    where: { resetToken: tokenHash, resetTokenExpiry: { gt: new Date() } },
+    select: { id: true },
+  });
+  if (!user) throw badRequest(INVALID_TOKEN_MESSAGE);
+
+  const passwordHash = await hashPassword(newPassword);
+  const { count } = await prisma.user.updateMany({
+    where: { id: user.id, resetToken: tokenHash },
+    data: { passwordHash, resetToken: null, resetTokenExpiry: null },
+  });
+  if (count === 0) throw badRequest(INVALID_TOKEN_MESSAGE);
+
+  return NextResponse.json({ message: RESET_COMPLETE_MESSAGE }, { headers: NO_STORE_HEADERS });
+}
+
+/**
+ * POST /api/auth/forgot-password
+ * - `{ email }` requests a reset link (rate limited per IP and per email).
+ * - `{ token, newPassword }` applies the reset (rate limited per IP).
+ */
+export const POST = withApiHandler(async (req) => {
+  const ip = getClientIp(req);
+  enforceRateLimit("passwordReset", `ip:${ip}`, TOO_MANY_REQUESTS_MESSAGE);
+  const body = await parseJsonBody(req, passwordResetBodySchema);
+
+  if ("newPassword" in body) {
+    const { token, newPassword } = resetPasswordSchema.parse(body);
+    return applyReset(token, newPassword);
+  }
+
+  const { email } = forgotPasswordSchema.parse(body);
+  enforceRateLimit("passwordReset", `email:${email}`, TOO_MANY_REQUESTS_MESSAGE);
+  return requestReset(email);
+});

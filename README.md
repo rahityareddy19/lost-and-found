@@ -9,6 +9,7 @@ An AI-powered, privacy-first campus Lost & Found platform built with **Next.js 1
 ## Chosen Vertical
 
 **Campus & University Lost-and-Found Operations** — Built around three real campus personas:
+
 - **Students who lost high-value or essential items** (laptops, ID cards, headphones, wallets) needing fast, trustworthy matching without exposing personal details publicly.
 - **Student finders and volunteers** who want a safe way to log found items, seal private ownership clues, and arrange pickups at staffed campus hubs.
 - **Campus Safety & Administrative Staff** who review borderline claims, moderate listings, manage Safe Handover Hubs, inspect agentic audit trails, and export compliance reports.
@@ -29,7 +30,7 @@ Instead of a static bulletin board, **Lost & Found Detective** operates as an ex
    - Time proximity (`10%`)
    - Campus geographic proximity via Haversine distance (`10%`)
    - Distinctive attributes (`5%`)
-   All matches are clearly labeled **"AI-assisted"** and never auto-declare ownership.
+     All matches are clearly labeled **"AI-assisted"** and never auto-declare ownership.
 4. **Verification Agent**: Generates challenge questions from the finder's sealed `privateVerification` notes (which are never returned to client APIs), scores claimant answers (`VERIFIED >= 70%`, `NEEDS_MANUAL_REVIEW 40–69%`, `NOT_VERIFIED < 40%`), enforces sliding-window rate limiting, and escalates uncertain claims to campus staff.
 5. **Notification Agent**: Creates deduplicated in-app alerts and records simulated email/push dispatch events in `AuditLog`.
 6. **Recovery Coordinator Agent**: Guides owner and finder through a 6-stage workflow (`MATCH_IDENTIFIED` -> `VERIFICATION_PENDING` -> `OWNERSHIP_VERIFIED` -> `HANDOVER_ARRANGED` -> `ITEM_RETURNED` -> `CASE_CLOSED`) with staffed Safe Hub recommendations and dual-party confirmation.
@@ -55,9 +56,44 @@ Instead of a static bulletin board, **Lost & Found Detective** operates as an ex
 
 ---
 
+## Engineering Quality
+
+### Architecture
+
+- **Thin route handlers → services → agents → Prisma.** Every API route is wrapped in `withApiHandler` (`src/lib/api-helpers.ts`), validates input with Zod via `parseJsonBody`/`parseSearchParams`, applies a named budget from `RATE_LIMITS`, and delegates to a service (`src/lib/services/*`, `src/lib/match-service.ts`, `src/lib/admin/*`).
+- **One domain vocabulary.** Roles, statuses, agent names and limits live in `src/lib/constants.ts`; authorization rules in `src/lib/policy.ts`; match/verification/recovery transitions in the pure, unit-tested `src/lib/state-machines.ts`.
+- **Shared UI building blocks.** Accessible primitives in `src/components/ui/*`, a typed `apiFetch` client (`src/lib/api-client.ts`) and shared DTOs (`src/types/*`). The lost/found wizards share one config-driven implementation that validates with the _same_ Zod schemas as the server.
+
+### Security
+
+- Typed `HttpError`s; 500 responses never leak internal messages (server logs carry an `errorId`).
+- Object-level authorization on every match, verification, recovery, message and report endpoint (owner / participant / staff policies); admin actions are tenant-scoped, audit-logged, and protect the last active administrator.
+- CSRF defence in `src/proxy.ts` (Origin / `Sec-Fetch-Site` checks on state-changing `/api` calls) plus `SameSite=Lax`, `HttpOnly`, `Secure` session cookies signed with HMAC-SHA256 and schema-validated on read.
+- Strict security headers (CSP, `frame-ancestors 'none'`, HSTS, nosniff, Referrer-Policy, Permissions-Policy, COOP) and a sandboxed CSP for uploaded files.
+- Uploads are verified by magic bytes, size-capped, renamed to random UUIDs; image URLs on reports are allow-listed.
+- Login runs a constant-time path for unknown emails; reset/verification tokens are 32 random bytes stored only as SHA-256 hashes; passwords need 8–72 chars with a letter and a digit (bcrypt cost 12).
+- CSV export neutralises spreadsheet formula injection; the Gemini key is sent in a header, never a URL.
+
+### Accessibility (WCAG 2.2 AA)
+
+- Skip link, labelled landmarks, `aria-current` navigation, per-route page titles, global `:focus-visible` ring, `prefers-reduced-motion` support and light/dark contrast ≥ 4.5:1.
+- Every form control has a programmatic label; errors use `aria-invalid`/`aria-describedby`, an `role="alert"` summary and move focus to the first invalid field.
+- Accessible dialogs and mobile drawer (focus trap, Escape, focus return), ARIA tabs in the admin console, live regions for toasts, uploads, search results and chat, and data-table alternatives for every chart.
+
+### Testing & CI
+
+- **351 unit tests** (`npm test`) cover agents, validation, auth tokens, CSRF, rate limiting, storage sniffing, state machines, report visibility, admin policy/CSV/analytics and UI helpers; `npm run test:coverage` reports coverage for `src/lib`.
+- GitHub Actions (`.github/workflows/ci.yml`) runs typecheck, ESLint, Prettier, tests and a production build on every push and PR; Dependabot keeps dependencies current.
+
+### Efficiency
+
+- Explicit Prisma `select`s (private columns never loaded for public views), capped list sizes, filters pushed into SQL, parallel independent queries, cached campus metadata (`"use cache"`), and an LRU-bounded in-memory rate limiter.
+
+---
+
 ## Quick Start
 
-1. Install dependencies:
+1. Install dependencies (Node.js 22+):
    ```bash
    npm install
    ```
@@ -73,6 +109,7 @@ Instead of a static bulletin board, **Lost & Found Detective** operates as an ex
    Open [http://localhost:3000](http://localhost:3000).
 
 ### Validation & Tests
+
 ```bash
 npm test        # Unit & security tests for all agents, matching weights, rate limiter, and session tokens
 npm run lint    # ESLint checks
@@ -85,13 +122,13 @@ npm run build   # TypeScript + Next.js 16 production build
 
 Demo Mode is enabled by default (`NEXT_PUBLIC_DEMO_MODE="true"`). Sign in with **1-click Demo Buttons** on `/auth/login` or manually:
 
-| Persona | Email | Password | Preloaded Context |
-| --- | --- | --- | --- |
-| **Maya Lin** (Student) | `maya.lin@campus.edu` | `DemoPass123!` | Lost MacBook Pro (verified match), Lost Sony XM5 headphones, active messages |
-| **Alex Rivera** (Finder) | `alex.rivera@campus.edu` | `DemoPass123!` | Found MacBook Pro, Found Fossil wallet, Found dorm keys |
-| **Jordan Patel** (Student) | `jordan.patel@campus.edu` | `DemoPass123!` | Lost Student ID Card, Found Teal Hydro Flask |
-| **Samira Khan** (Student) | `samira.khan@campus.edu` | `DemoPass123!` | Wallet claim in manual review, resolved backpack recovery |
-| **Officer Elena Vance** (Admin) | `admin@campus.edu` | `AdminPass123!` | Full Staff & Admin Console access |
+| Persona                         | Email                     | Password        | Preloaded Context                                                            |
+| ------------------------------- | ------------------------- | --------------- | ---------------------------------------------------------------------------- |
+| **Maya Lin** (Student)          | `maya.lin@campus.edu`     | `DemoPass123!`  | Lost MacBook Pro (verified match), Lost Sony XM5 headphones, active messages |
+| **Alex Rivera** (Finder)        | `alex.rivera@campus.edu`  | `DemoPass123!`  | Found MacBook Pro, Found Fossil wallet, Found dorm keys                      |
+| **Jordan Patel** (Student)      | `jordan.patel@campus.edu` | `DemoPass123!`  | Lost Student ID Card, Found Teal Hydro Flask                                 |
+| **Samira Khan** (Student)       | `samira.khan@campus.edu`  | `DemoPass123!`  | Wallet claim in manual review, resolved backpack recovery                    |
+| **Officer Elena Vance** (Admin) | `admin@campus.edu`        | `AdminPass123!` | Full Staff & Admin Console access                                            |
 
 ---
 

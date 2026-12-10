@@ -1,13 +1,22 @@
 {
-  "name": "promptwars",
+  "name": "lost-and-found-detective",
   "version": "0.1.0",
   "private": true,
+  "description": "Campus Lost & Found Detective: AI-assisted lost and found reporting, matching, ownership verification and recovery for university campuses.",
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint",
-    "test": "tsx --test tests/agents.test.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "tsx --test \"tests/**/*.test.ts\"",
+    "test:coverage": "tsx --test --experimental-test-coverage --test-coverage-include=\"src/lib/**/*.ts\" --test-coverage-exclude=\"tests/**\" \"tests/**/*.test.ts\"",
+    "check": "npm run typecheck && npm run lint && npm test",
     "db:push": "prisma db push",
     "db:seed": "tsx prisma/seed.ts",
     "db:reset": "tsx prisma/seed.ts --reset",
@@ -33,6 +42,7 @@
     "@types/react-dom": "^19",
     "eslint": "^10",
     "eslint-config-next": "16.5.1",
+    "prettier": "^3.10.2",
     "prisma": "^6.19.3",
     "tailwindcss": "4.3.3",
     "tsx": "^4.23.15",

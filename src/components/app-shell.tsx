@@ -1,436 +1,369 @@
 "use client";
 
-import React, { Suspense, useState } from "react";
+import React, { Suspense, useCallback, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
+import { Bell, LogIn, LogOut, Menu, Moon, Sparkles, Sun, UserCheck } from "lucide-react";
+import { useAuth } from "./auth-provider";
+import { useTheme } from "./theme-provider";
+import { MOBILE_NAV_DRAWER_ID, MobileNavDrawer } from "./mobile-nav-drawer";
+import { NavLink, UnreadBadge } from "./nav-link";
 import {
-  Bell,
-  Compass,
-  FilePlus2,
-  Home,
-  LayoutDashboard,
-  LogIn,
-  LogOut,
-  Menu,
-  MessageSquare,
-  Moon,
-  PackageCheck,
-  SearchCheck,
-  Shield,
-  Sparkles,
-  Sun,
-  UserCheck,
-  X,
-} from "lucide-react";
-import { useApp } from "./providers";
+  ADMIN_NAV_ITEM,
+  APP_NAV,
+  FOOTER_LINKS,
+  MOBILE_TAB_NAV,
+  NOTIFICATIONS_HREF,
+  PRIMARY_NAV,
+  isActivePath,
+  notificationsLabel,
+  type NavItem,
+} from "./navigation";
+import { focusRingClassName } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
-const NAV_ITEMS = [
-  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/browse", label: "Browse Items", icon: Compass },
-  { href: "/report/lost", label: "Report Lost", icon: FilePlus2 },
-  { href: "/report/found", label: "Report Found", icon: SearchCheck },
-  { href: "/matches", label: "AI Match Center", icon: Sparkles },
-  { href: "/messages", label: "Safe Messages", icon: MessageSquare },
-  { href: "/recovery", label: "Recovery Hub", icon: PackageCheck },
-  { href: "/notifications", label: "Notifications", icon: Bell },
-];
+const ICON_BUTTON_CLASSES = cn(
+  "relative inline-flex cursor-pointer items-center justify-center rounded-xl border border-slate-200 p-2 transition hover:bg-slate-200/60 dark:border-white/10 dark:hover:bg-white/10",
+  focusRingClassName
+);
 
-function DesktopNavLinks({ isAdminOrStaff }: { isAdminOrStaff: boolean }) {
+function withAdmin(items: readonly NavItem[], isAdminOrStaff: boolean): readonly NavItem[] {
+  return isAdminOrStaff ? [...items, ADMIN_NAV_ITEM] : items;
+}
+
+/** Header links for md+ screens. Uses the pathname, so render inside Suspense. */
+function PrimaryNav({ isAdminOrStaff }: { isAdminOrStaff: boolean }): React.ReactElement {
   const pathname = usePathname();
   return (
-    <nav className="hidden md:flex items-center gap-1 text-sm">
-      <Link
-        href="/browse"
-        className={cn(
-          "px-3 py-1.5 rounded-lg transition font-medium",
-          pathname === "/browse"
-            ? "bg-violet-500/15 text-violet-600 dark:text-violet-300"
-            : "text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-white/5"
-        )}
-      >
-        Browse
-      </Link>
-      <Link
-        href="/matches"
-        className={cn(
-          "px-3 py-1.5 rounded-lg transition font-medium",
-          pathname === "/matches"
-            ? "bg-violet-500/15 text-violet-600 dark:text-violet-300"
-            : "text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-white/5"
-        )}
-      >
-        AI Matches
-      </Link>
-      <Link
-        href="/dashboard"
-        className={cn(
-          "px-3 py-1.5 rounded-lg transition font-medium",
-          pathname === "/dashboard"
-            ? "bg-violet-500/15 text-violet-600 dark:text-violet-300"
-            : "text-slate-600 dark:text-slate-300 hover:bg-slate-200/50 dark:hover:bg-white/5"
-        )}
-      >
-        Dashboard
-      </Link>
-      {isAdminOrStaff && (
-        <Link
-          href="/admin"
-          className={cn(
-            "px-3 py-1.5 rounded-lg transition font-medium inline-flex items-center gap-1.5",
-            pathname === "/admin"
-              ? "bg-amber-500/15 text-amber-500"
-              : "text-amber-600 dark:text-amber-300 hover:bg-amber-500/10"
-          )}
-        >
-          <Shield className="h-3.5 w-3.5" /> Staff Admin
-        </Link>
-      )}
+    <nav aria-label="Primary" className="hidden md:block">
+      <ul className="flex items-center gap-1">
+        {withAdmin(PRIMARY_NAV, isAdminOrStaff).map((item) => (
+          <li key={item.href}>
+            <NavLink
+              item={item}
+              variant="header"
+              active={isActivePath(pathname, item.href, item.exact)}
+              showIcon={item.tone === "admin"}
+            />
+          </li>
+        ))}
+      </ul>
     </nav>
   );
 }
 
-function SidebarNavLinks({
+/** Full navigation in the lg+ sidebar. Uses the pathname, so render inside Suspense. */
+function SidebarNav({
   isAdminOrStaff,
   unreadNotifications,
 }: {
   isAdminOrStaff: boolean;
   unreadNotifications: number;
-}) {
+}): React.ReactElement {
   const pathname = usePathname();
   return (
-    <>
-      <Link
-        href="/"
-        className={cn(
-          "flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition",
-          pathname === "/"
-            ? "gradient-brand text-white shadow-md"
-            : "text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-white/[0.06]"
-        )}
-      >
-        <Home className="h-4 w-4" />
-        Home
-      </Link>
-
-      {NAV_ITEMS.map((item) => {
-        const Icon = item.icon;
-        const active =
-          pathname === item.href ||
-          (item.href !== "/dashboard" && pathname.startsWith(item.href));
-        return (
-          <Link
-            key={item.href}
-            href={item.href}
-            className={cn(
-              "flex items-center justify-between rounded-xl px-3 py-2.5 text-sm font-medium transition",
-              active
-                ? "bg-violet-500/15 text-violet-700 dark:text-white border border-violet-500/30"
-                : "text-slate-600 dark:text-slate-300 hover:bg-slate-200/60 dark:hover:bg-white/[0.06]"
-            )}
-          >
-            <span className="flex items-center gap-3">
-              <Icon className="h-4 w-4" />
-              {item.label}
-            </span>
-            {item.href === "/notifications" && unreadNotifications > 0 && (
-              <span className="rounded-full bg-pink-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
-                {unreadNotifications}
-              </span>
-            )}
-          </Link>
-        );
-      })}
-
-      {isAdminOrStaff && (
-        <Link
-          href="/admin"
-          className={cn(
-            "mt-2 flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold transition border",
-            pathname.startsWith("/admin")
-              ? "bg-amber-500/20 text-amber-400 border-amber-500/40"
-              : "border-amber-500/20 bg-amber-500/5 text-amber-600 dark:text-amber-300 hover:bg-amber-500/15"
-          )}
-        >
-          <Shield className="h-4 w-4" />
-          Staff &amp; Admin
-        </Link>
-      )}
-    </>
-  );
-}
-
-function MobileDrawerLinks({
-  isAdminOrStaff,
-  onClose,
-}: {
-  isAdminOrStaff: boolean;
-  onClose: () => void;
-}) {
-  const pathname = usePathname();
-  return (
-    <div className="w-72 h-full bg-white dark:bg-[#0e1226] border-r border-white/10 p-4 space-y-1.5 overflow-y-auto">
-      <Link
-        href="/"
-        onClick={onClose}
-        className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium hover:bg-white/10"
-      >
-        <Home className="h-4 w-4" /> Home
-      </Link>
-      {NAV_ITEMS.map((item) => {
-        const Icon = item.icon;
-        return (
-          <Link
-            key={item.href}
-            href={item.href}
-            onClick={onClose}
-            className={cn(
-              "flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium",
-              pathname === item.href
-                ? "bg-violet-500/20 text-violet-300"
-                : "hover:bg-white/10"
-            )}
-          >
-            <Icon className="h-4 w-4" />
-            {item.label}
-          </Link>
-        );
-      })}
-      {isAdminOrStaff && (
-        <Link
-          href="/admin"
-          onClick={onClose}
-          className="flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-semibold text-amber-400"
-        >
-          <Shield className="h-4 w-4" /> Staff &amp; Admin
-        </Link>
-      )}
-    </div>
-  );
-}
-
-function MobileBottomNav() {
-  const pathname = usePathname();
-  return (
-    <nav className="fixed bottom-0 inset-x-0 z-30 lg:hidden border-t border-slate-200 dark:border-white/10 bg-white/90 dark:bg-[#0b0e1d]/95 backdrop-blur-xl grid grid-cols-5 h-16">
-      {[
-        { href: "/dashboard", label: "Home", icon: LayoutDashboard },
-        { href: "/browse", label: "Browse", icon: Compass },
-        { href: "/report/lost", label: "Report", icon: FilePlus2 },
-        { href: "/matches", label: "Matches", icon: Sparkles },
-        { href: "/messages", label: "Chat", icon: MessageSquare },
-      ].map((tab) => {
-        const Icon = tab.icon;
-        const active = pathname.startsWith(tab.href);
-        return (
-          <Link
-            key={tab.href}
-            href={tab.href}
-            className={cn(
-              "flex flex-col items-center justify-center gap-1 text-[10px] font-medium",
-              active
-                ? "text-violet-500 dark:text-pink-400"
-                : "text-slate-500 dark:text-slate-400"
-            )}
-          >
-            <Icon className="h-4 w-4" />
-            <span>{tab.label}</span>
-          </Link>
-        );
-      })}
+    <nav aria-label="Sidebar">
+      <ul className="space-y-1.5">
+        {withAdmin(APP_NAV, isAdminOrStaff).map((item) => (
+          <li key={item.href} className={item.tone === "admin" ? "pt-2" : undefined}>
+            <NavLink
+              item={item}
+              variant="sidebar"
+              active={isActivePath(pathname, item.href, item.exact)}
+              badgeCount={item.href === NOTIFICATIONS_HREF ? unreadNotifications : 0}
+            />
+          </li>
+        ))}
+      </ul>
     </nav>
   );
 }
 
+/** Fixed bottom tab bar below the lg breakpoint. */
+function MobileTabBar(): React.ReactElement {
+  const pathname = usePathname();
+  return (
+    <nav
+      aria-label="Mobile"
+      className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur-xl lg:hidden dark:border-white/10 dark:bg-[#0b0e1d]/95"
+    >
+      <ul className="grid h-16 grid-cols-5">
+        {MOBILE_TAB_NAV.map((item) => (
+          <li key={item.href}>
+            <NavLink
+              item={item}
+              variant="tab"
+              active={isActivePath(pathname, item.href, item.exact)}
+            />
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+function BrandLink(): React.ReactElement {
+  return (
+    <Link href="/" className="group flex items-center gap-2.5 rounded-xl">
+      <span
+        aria-hidden="true"
+        className="gradient-brand flex h-9 w-9 items-center justify-center rounded-xl text-white shadow-lg shadow-pink-500/20 transition motion-safe:group-hover:scale-105"
+      >
+        <Sparkles className="h-5 w-5" />
+      </span>
+      <span className="leading-tight">
+        <span className="block text-sm font-bold tracking-tight sm:text-base">
+          Lost &amp; Found <span className="gradient-brand-text">Detective</span>
+        </span>
+        <span className="hidden text-xs text-slate-600 sm:block dark:text-slate-400">
+          AI-Assisted Campus Recovery
+        </span>
+      </span>
+    </Link>
+  );
+}
+
+function DemoModeBadge(): React.ReactElement {
+  return (
+    <span className="hidden items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 text-xs font-semibold text-cyan-800 md:inline-flex dark:text-cyan-300">
+      <span
+        aria-hidden="true"
+        className="h-1.5 w-1.5 rounded-full bg-cyan-500 motion-safe:animate-pulse"
+      />
+      Demo Mode
+    </span>
+  );
+}
+
+function ThemeToggle(): React.ReactElement {
+  const { theme, toggleTheme } = useTheme();
+  const isDark = theme === "dark";
+  return (
+    <button
+      type="button"
+      onClick={toggleTheme}
+      aria-label={`Switch to ${isDark ? "light" : "dark"} theme`}
+      className={ICON_BUTTON_CLASSES}
+    >
+      {isDark ? (
+        <Sun aria-hidden="true" className="h-4 w-4 text-amber-300" />
+      ) : (
+        <Moon aria-hidden="true" className="h-4 w-4 text-violet-700" />
+      )}
+    </button>
+  );
+}
+
+function NotificationsLink({ count }: { count: number }): React.ReactElement {
+  return (
+    <Link
+      href={NOTIFICATIONS_HREF}
+      aria-label={notificationsLabel(count)}
+      className={ICON_BUTTON_CLASSES}
+    >
+      <Bell aria-hidden="true" className="h-4 w-4" />
+      <UnreadBadge count={count} className="absolute -right-1.5 -top-1.5 h-5 px-1" />
+    </Link>
+  );
+}
+
+function AccountControls(): React.ReactElement {
+  const router = useRouter();
+  const { user, logout } = useAuth();
+
+  if (!user) {
+    return (
+      <Link
+        href="/auth/login"
+        className={cn(
+          "gradient-brand inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white shadow-md shadow-pink-500/20 sm:text-sm",
+          focusRingClassName
+        )}
+      >
+        <LogIn aria-hidden="true" className="h-4 w-4" />
+        <span>Sign In</span>
+      </Link>
+    );
+  }
+
+  const handleSignOut = async (): Promise<void> => {
+    await logout();
+    router.push("/");
+  };
+
+  return (
+    <div className="flex items-center gap-2">
+      <Link
+        href="/dashboard"
+        className={cn(
+          "hidden items-center gap-2 rounded-xl border border-slate-200 bg-slate-100/80 px-3 py-1.5 text-xs font-medium sm:flex dark:border-white/10 dark:bg-white/[0.05]",
+          focusRingClassName
+        )}
+      >
+        <UserCheck
+          aria-hidden="true"
+          className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400"
+        />
+        <span className="sr-only">Signed in as </span>
+        <span className="max-w-[110px] truncate">{user.name}</span>
+      </Link>
+      <button
+        type="button"
+        onClick={handleSignOut}
+        title="Sign out"
+        aria-label="Sign out"
+        className={cn(
+          ICON_BUTTON_CLASSES,
+          "hover:bg-rose-500/15 hover:text-rose-700 dark:hover:bg-rose-500/15 dark:hover:text-rose-300"
+        )}
+      >
+        <LogOut aria-hidden="true" className="h-4 w-4" />
+      </button>
+    </div>
+  );
+}
+
+function SafetyNotice(): React.ReactElement {
+  return (
+    <aside
+      aria-labelledby="ai-safety-notice-title"
+      className="glass-card space-y-1.5 rounded-2xl p-3.5 text-xs"
+    >
+      <p id="ai-safety-notice-title" className="font-semibold text-violet-700 dark:text-violet-300">
+        AI-Assisted Safety Notice
+      </p>
+      <p className="leading-relaxed text-slate-600 dark:text-slate-400">
+        Matches are AI-assisted suggestions—never proof of ownership. Always meet at a Campus Safe
+        Hub.
+      </p>
+    </aside>
+  );
+}
+
+function SiteFooter(): React.ReactElement {
+  return (
+    <footer className="mb-16 border-t border-slate-200 bg-white/40 px-4 py-8 sm:px-6 lg:mb-0 dark:border-white/10 dark:bg-black/20">
+      <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 text-xs text-slate-600 md:flex-row dark:text-slate-400">
+        <p className="flex items-center gap-2">
+          <span className="font-semibold text-slate-900 dark:text-slate-100">
+            Lost &amp; Found Detective
+          </span>
+          <span aria-hidden="true">·</span>
+          <span>AI-assisted campus recovery network</span>
+        </p>
+        <nav aria-label="Footer">
+          <ul className="flex flex-wrap items-center gap-4">
+            {FOOTER_LINKS.map((link) => (
+              <li key={link.href}>
+                <Link href={link.href} className="rounded underline-offset-4 hover:underline">
+                  {link.label}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </nav>
+        <p className="text-center md:text-right">
+          AI matches are advisory only and do not guarantee ownership.
+        </p>
+      </div>
+    </footer>
+  );
+}
+
+/**
+ * Application chrome: sticky header, optional sidebar / mobile drawer, the
+ * `#main-content` landmark targeted by the skip link, footer and mobile tab
+ * bar. Components that read the pathname are wrapped in Suspense so pages
+ * with dynamic params can still prerender the rest of the shell.
+ */
 export function AppShell({
   children,
   showSidebar = true,
 }: {
   children: React.ReactNode;
   showSidebar?: boolean;
-}) {
-  const router = useRouter();
-  const { user, unreadNotifications, logout, theme, toggleTheme } = useApp();
+}): React.ReactElement {
+  const { user, unreadNotifications } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const closeMobileMenu = useCallback((): void => setMobileMenuOpen(false), []);
 
   const isAdminOrStaff = user?.role === "ADMIN" || user?.role === "STAFF";
 
   return (
-    <div className="min-h-screen flex flex-col">
-      {/* Top Navbar */}
-      <header className="sticky top-0 z-40 border-b border-slate-200 dark:border-white/10 bg-white/80 dark:bg-[#090b16]/85 backdrop-blur-xl">
-        <div className="mx-auto max-w-7xl px-4 sm:px-6 h-16 flex items-center justify-between gap-3">
+    <div className="flex min-h-screen flex-col">
+      <header className="sticky top-0 z-40 border-b border-slate-200 bg-white/80 backdrop-blur-xl dark:border-white/10 dark:bg-[#090b16]/85">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6">
           <div className="flex items-center gap-3">
             {showSidebar && (
               <button
                 type="button"
-                onClick={() => setMobileMenuOpen((v) => !v)}
-                aria-label="Toggle navigation menu"
-                className="lg:hidden rounded-xl p-2 hover:bg-slate-200/60 dark:hover:bg-white/10"
+                onClick={() => setMobileMenuOpen(true)}
+                aria-label="Navigation menu"
+                aria-haspopup="dialog"
+                aria-expanded={mobileMenuOpen}
+                aria-controls={mobileMenuOpen ? MOBILE_NAV_DRAWER_ID : undefined}
+                className={cn(
+                  "inline-flex cursor-pointer items-center justify-center rounded-xl p-2 hover:bg-slate-200/60 lg:hidden dark:hover:bg-white/10",
+                  focusRingClassName
+                )}
               >
-                {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+                <Menu aria-hidden="true" className="h-5 w-5" />
               </button>
             )}
-            <Link href="/" className="flex items-center gap-2.5 group">
-              <div className="h-9 w-9 rounded-xl gradient-brand flex items-center justify-center text-white shadow-lg shadow-pink-500/20 group-hover:scale-105 transition">
-                <Sparkles className="h-5 w-5" />
-              </div>
-              <div className="leading-tight">
-                <span className="font-bold text-sm sm:text-base tracking-tight block">
-                  Lost &amp; Found <span className="gradient-brand-text">Detective</span>
-                </span>
-                <span className="text-[10px] text-slate-500 dark:text-slate-400 hidden sm:block">
-                  AI-Assisted Campus Recovery
-                </span>
-              </div>
-            </Link>
-
-            <span className="hidden md:inline-flex items-center gap-1.5 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-cyan-600 dark:text-cyan-300">
-              <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 animate-pulse" />
-              Demo Mode
-            </span>
+            <BrandLink />
+            <DemoModeBadge />
           </div>
 
-          <Suspense fallback={<div className="hidden md:block w-56 h-8" />}>
-            <DesktopNavLinks isAdminOrStaff={isAdminOrStaff} />
+          <Suspense fallback={<div aria-hidden="true" className="hidden h-8 w-56 md:block" />}>
+            <PrimaryNav isAdminOrStaff={isAdminOrStaff} />
           </Suspense>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`}
-              className="rounded-xl p-2 border border-slate-200 dark:border-white/10 hover:bg-slate-200/60 dark:hover:bg-white/10 transition cursor-pointer"
-            >
-              {theme === "dark" ? (
-                <Sun className="h-4 w-4 text-amber-300" />
-              ) : (
-                <Moon className="h-4 w-4 text-violet-600" />
-              )}
-            </button>
-
-            <Link
-              href="/notifications"
-              aria-label="Notifications"
-              className="relative rounded-xl p-2 border border-slate-200 dark:border-white/10 hover:bg-slate-200/60 dark:hover:bg-white/10 transition"
-            >
-              <Bell className="h-4 w-4" />
-              {unreadNotifications > 0 && (
-                <span className="absolute -top-1 -right-1 h-4 min-w-4 px-1 rounded-full bg-pink-500 text-[10px] font-bold text-white flex items-center justify-center">
-                  {unreadNotifications}
-                </span>
-              )}
-            </Link>
-
-            {user ? (
-              <div className="flex items-center gap-2">
-                <Link
-                  href="/dashboard"
-                  className="hidden sm:flex items-center gap-2 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-100/80 dark:bg-white/[0.05] px-3 py-1.5 text-xs font-medium"
-                >
-                  <UserCheck className="h-3.5 w-3.5 text-emerald-400" />
-                  <span className="max-w-[110px] truncate">{user.name}</span>
-                </Link>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await logout();
-                    router.push("/");
-                  }}
-                  title="Sign out"
-                  aria-label="Sign out"
-                  className="rounded-xl p-2 border border-slate-200 dark:border-white/10 hover:bg-rose-500/15 hover:text-rose-400 transition cursor-pointer"
-                >
-                  <LogOut className="h-4 w-4" />
-                </button>
-              </div>
-            ) : (
-              <Link
-                href="/auth/login"
-                className="gradient-brand inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-semibold text-white shadow-md shadow-pink-500/20"
-              >
-                <LogIn className="h-4 w-4" />
-                <span>Sign In</span>
-              </Link>
-            )}
+            <ThemeToggle />
+            <NotificationsLink count={unreadNotifications} />
+            <AccountControls />
           </div>
         </div>
       </header>
 
-      {/* Main Body with Optional Sidebar */}
-      <div className="flex-1 mx-auto w-full max-w-7xl flex">
+      <div className="mx-auto flex w-full max-w-7xl flex-1">
         {showSidebar && (
-          <aside className="hidden lg:flex flex-col w-60 shrink-0 border-r border-slate-200 dark:border-white/10 px-3 py-6 gap-1.5">
-            <Suspense fallback={<div className="space-y-2 h-64" />}>
-              <SidebarNavLinks
+          <div className="hidden w-60 shrink-0 flex-col gap-1.5 border-r border-slate-200 px-3 py-6 lg:flex dark:border-white/10">
+            <Suspense fallback={<div aria-hidden="true" className="h-64" />}>
+              <SidebarNav
                 isAdminOrStaff={isAdminOrStaff}
                 unreadNotifications={unreadNotifications}
               />
             </Suspense>
-
             <div className="mt-auto pt-4">
-              <div className="glass-card rounded-2xl p-3.5 text-xs space-y-1.5">
-                <p className="font-semibold text-violet-500 dark:text-violet-300">
-                  AI-Assisted Safety Notice
-                </p>
-                <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
-                  Matches are AI-assisted suggestions—never proof of ownership.
-                  Always meet at a Campus Safe Hub.
-                </p>
-              </div>
+              <SafetyNotice />
             </div>
-          </aside>
-        )}
-
-        {/* Mobile Drawer */}
-        {showSidebar && mobileMenuOpen && (
-          <div className="fixed inset-0 top-16 z-40 lg:hidden bg-black/60 backdrop-blur-sm">
-            <Suspense fallback={null}>
-              <MobileDrawerLinks
-                isAdminOrStaff={isAdminOrStaff}
-                onClose={() => setMobileMenuOpen(false)}
-              />
-            </Suspense>
           </div>
         )}
 
-        <main className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-6 pb-24 lg:pb-10">
+        {showSidebar && mobileMenuOpen && (
+          <Suspense fallback={null}>
+            <MobileNavDrawer
+              isAdminOrStaff={isAdminOrStaff}
+              unreadNotifications={unreadNotifications}
+              onClose={closeMobileMenu}
+            />
+          </Suspense>
+        )}
+
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="min-w-0 flex-1 px-4 py-6 pb-24 focus:outline-none sm:px-6 lg:px-8 lg:pb-10"
+        >
           {children}
         </main>
       </div>
 
-      {/* Footer */}
-      <footer className="border-t border-slate-200 dark:border-white/10 py-8 px-4 sm:px-6 bg-white/40 dark:bg-black/20 mb-14 lg:mb-0">
-        <div className="mx-auto max-w-7xl flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-slate-600 dark:text-slate-400">
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-slate-900 dark:text-slate-100">
-              Lost &amp; Found Detective
-            </span>
-            <span>·</span>
-            <span>AI-assisted campus recovery network</span>
-          </div>
-          <div className="flex flex-wrap items-center gap-4">
-            <Link href="/browse" className="hover:underline">
-              Browse Marketplace
-            </Link>
-            <Link href="/matches" className="hover:underline">
-              AI Match Center
-            </Link>
-            <Link href="/recovery" className="hover:underline">
-              Safe Handover Hubs
-            </Link>
-            <Link href="/auth/login" className="hover:underline">
-              Demo Accounts
-            </Link>
-          </div>
-          <p className="text-[11px] text-center md:text-right">
-            AI matches are advisory only and do not guarantee ownership.
-          </p>
-        </div>
-      </footer>
+      <SiteFooter />
 
       <Suspense fallback={null}>
-        <MobileBottomNav />
+        <MobileTabBar />
       </Suspense>
     </div>
   );
