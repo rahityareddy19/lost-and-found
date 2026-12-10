@@ -7,7 +7,7 @@ const nextConfig: NextConfig = {
     unoptimized: true,
   },
   outputFileTracingIncludes: {
-    "/api/**/*": ["./prisma/template.db"],
+    "/*": ["./prisma/template.db"],
   },
   turbopack: {
     rules: {
