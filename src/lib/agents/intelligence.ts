@@ -425,6 +425,89 @@ export function runImageIntelligenceAgent(input: {
 }
 
 /**
+ * Optional Gemini Vision upgrade for Image Intelligence Agent when GEMINI_API_KEY is configured.
+ * Falls back transparently to deterministic AI-assisted analysis when unset or unreachable.
+ */
+export async function runImageIntelligenceAgentWithVision(input: {
+  fileName: string;
+  mimeType: string;
+  base64Data: string;
+  title?: string;
+  category?: string;
+  color?: string;
+  brand?: string;
+}): Promise<ImageAnalysisResult> {
+  const fallback = runImageIntelligenceAgent(input);
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  if (!apiKey) return fallback;
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                {
+                  text: `Analyze this lost/found item photo and return strict JSON with keys: aiCategory (one of Electronics, ID & Cards, Bags & Backpacks, Keys & Access, Wallets & Cash, Wearables & Jewelry, Books & Stationery, Water Bottles & Gear, Other), aiColor, aiBrand, aiTags (array of 5 lowercase keywords), aiSummary (one concise sentence starting with "AI-assisted visual scan detected").`,
+                },
+                {
+                  inline_data: {
+                    mime_type: input.mimeType,
+                    data: input.base64Data,
+                  },
+                },
+              ],
+            },
+          ],
+          generationConfig: { responseMimeType: "application/json" },
+        }),
+      }
+    );
+    clearTimeout(timer);
+    if (!res.ok) return fallback;
+
+    const payload = (await res.json()) as {
+      candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+    };
+    const rawText = payload.candidates?.[0]?.content?.parts?.[0]?.text;
+    if (!rawText) return fallback;
+
+    const parsed = JSON.parse(rawText) as Partial<ImageAnalysisResult>;
+    const aiCategory = parsed.aiCategory || fallback.aiCategory;
+    const aiColor = parsed.aiColor || fallback.aiColor;
+    const aiBrand = parsed.aiBrand || fallback.aiBrand;
+    const aiTags = Array.isArray(parsed.aiTags) && parsed.aiTags.length > 0
+      ? parsed.aiTags.slice(0, 8).map((t) => String(t).toLowerCase())
+      : fallback.aiTags;
+    const aiSummary = parsed.aiSummary || fallback.aiSummary;
+
+    return {
+      aiCategory,
+      aiColor,
+      aiBrand,
+      aiTags,
+      aiSummary,
+      visualVector: buildVisualSignatureVector({
+        category: aiCategory,
+        color: aiColor,
+        brand: aiBrand,
+        tags: aiTags,
+        title: input.title,
+      }),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+/**
  * AGENT 3: MATCHING AGENT
  * Weighted explainable scoring across 7 factors (configurable weights).
  * Never auto-declares ownership.

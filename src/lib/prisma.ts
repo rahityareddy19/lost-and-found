@@ -18,8 +18,21 @@ function resolveDatabaseUrl(): string {
 
   if (isServerless) {
     const tmpDb = path.join(os.tmpdir(), "lfd-demo.db");
-    if (!fs.existsSync(tmpDb) && fs.existsSync(templatePath)) {
-      fs.copyFileSync(templatePath, tmpDb);
+    const needsCopy =
+      !fs.existsSync(tmpDb) || fs.statSync(tmpDb).size === 0;
+    if (needsCopy && fs.existsSync(templatePath)) {
+      const staged = `${tmpDb}.${process.pid}.${Date.now()}.tmp`;
+      fs.copyFileSync(templatePath, staged);
+      try {
+        fs.renameSync(staged, tmpDb);
+      } catch {
+        // Another concurrent invocation completed the copy first
+        try {
+          fs.unlinkSync(staged);
+        } catch {
+          // ignore cleanup failure
+        }
+      }
     }
     const url = `file:${tmpDb}`;
     process.env.DATABASE_URL = url;

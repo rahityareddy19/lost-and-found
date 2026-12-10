@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireUser } from "@/lib/auth";
 import { saveUploadedImage } from "@/lib/storage";
-import { runImageIntelligenceAgent } from "@/lib/agents/intelligence";
+import { runImageIntelligenceAgentWithVision } from "@/lib/agents/intelligence";
 import { handleApiError } from "@/lib/api-helpers";
 
 export async function POST(req: Request) {
@@ -30,9 +30,12 @@ export async function POST(req: Request) {
 
     const uploaded = [];
     for (const file of files) {
+      const base64Data = Buffer.from(await file.arrayBuffer()).toString("base64");
       const stored = await saveUploadedImage(file);
-      const analysis = runImageIntelligenceAgent({
+      const analysis = await runImageIntelligenceAgentWithVision({
         fileName: stored.fileName,
+        mimeType: stored.mimeType,
+        base64Data,
         title,
         category,
         color,
