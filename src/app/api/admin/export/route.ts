@@ -1,68 +1,45 @@
 import { NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 import { requireStaffOrAdmin } from "@/lib/auth";
-import { handleApiError } from "@/lib/api-helpers";
+import { enforceRateLimit, withApiHandler } from "@/lib/api-helpers";
+import { recordAgentLog } from "@/lib/agents/workflow";
+import { AGENT_NAMES } from "@/lib/constants";
+import { buildReportsCsv } from "@/lib/admin/export";
+import { ADMIN_EXPORT_FILENAME, ADMIN_EXPORT_MAX_ROWS } from "@/lib/admin/constants";
 
-function csvCell(val: unknown): string {
-  const s = String(val ?? "").replace(/"/g, '""');
-  return `"${s}"`;
-}
+/** Entity id recorded for exports by campus-wide accounts (no institution). */
+const ALL_INSTITUTIONS = "ALL";
 
-export async function GET() {
-  try {
-    await requireStaffOrAdmin();
+/**
+ * GET /api/admin/export — downloads reports as CSV for staff.
+ *
+ * Cells are formula-injection safe (see `src/lib/admin/csv.ts`), rows are
+ * capped at `ADMIN_EXPORT_MAX_ROWS` per report type, the response is never
+ * cached or content-sniffed, and every export is written to the audit trail.
+ */
+export const GET = withApiHandler(async (): Promise<Response> => {
+  const viewer = await requireStaffOrAdmin();
+  enforceRateLimit("adminAction", viewer.id);
 
-    const [lost, found] = await Promise.all([
-      prisma.lostReport.findMany({
-        include: { campusLocation: true, user: { select: { name: true } } },
-        orderBy: { createdAt: "desc" },
-      }),
-      prisma.foundReport.findMany({
-        include: { campusLocation: true, user: { select: { name: true } } },
-        orderBy: { createdAt: "desc" },
-      }),
-    ]);
+  const { csv, rowCount, truncated } = await buildReportsCsv(viewer);
 
-    const rows = [
-      ["Type", "ReportCode", "Title", "Category", "Color", "Brand", "Status", "Moderation", "Location", "Reporter", "Date"],
-      ...lost.map((l) => [
-        "LOST",
-        l.reportCode,
-        l.title,
-        l.category,
-        l.color || "",
-        l.brand || "",
-        l.status,
-        l.moderationStatus,
-        l.campusLocation.name,
-        l.user.name,
-        l.dateLost.toISOString().slice(0, 10),
-      ]),
-      ...found.map((f) => [
-        "FOUND",
-        f.reportCode,
-        f.title,
-        f.category,
-        f.color || "",
-        f.brand || "",
-        f.status,
-        f.moderationStatus,
-        f.campusLocation.name,
-        f.user.name,
-        f.dateFound.toISOString().slice(0, 10),
-      ]),
-    ];
+  await recordAgentLog({
+    actorId: viewer.id,
+    agentName: AGENT_NAMES.ADMIN,
+    action: "REPORTS_EXPORTED",
+    entityType: "Institution",
+    entityId: viewer.institutionId ?? ALL_INSTITUTIONS,
+    summary: `Staff ${viewer.name} exported ${rowCount} reports to CSV${truncated ? " (truncated)" : ""}.`,
+    metadata: { rowCount, truncated, rowLimitPerType: ADMIN_EXPORT_MAX_ROWS },
+  });
 
-    const csv = rows.map((r) => r.map(csvCell).join(",")).join("\n");
-
-    return new NextResponse(csv, {
-      status: 200,
-      headers: {
-        "Content-Type": "text/csv; charset=utf-8",
-        "Content-Disposition": 'attachment; filename="lost-found-detective-reports.csv"',
-      },
-    });
-  } catch (err) {
-    return handleApiError(err);
-  }
-}
+  return new NextResponse(csv, {
+    status: 200,
+    headers: {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="${ADMIN_EXPORT_FILENAME}"`,
+      "Cache-Control": "no-store",
+      "X-Content-Type-Options": "nosniff",
+      "X-Export-Truncated": String(truncated),
+    },
+  });
+});

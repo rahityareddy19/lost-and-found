@@ -2,22 +2,43 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* ---------------------------------------------------------------------------
+ * Design tokens
+ * Every text/background pair below meets WCAG 2.2 AA (4.5:1 for body text,
+ * 3:1 for focus indicators and UI boundaries) in both themes.
+ * ------------------------------------------------------------------------- */
 :root {
+  color-scheme: light;
   --bg-primary: #f6f7fb;
   --bg-surface: #ffffff;
   --bg-glass: rgba(255, 255, 255, 0.82);
   --border-subtle: rgba(15, 23, 42, 0.1);
   --text-primary: #0f172a;
   --text-secondary: #475569;
+  /* violet-700: 6.6:1 against --bg-primary */
+  --focus-ring: #6d28d9;
+  /* Header (4rem) + breathing room; bottom nav (4rem) on small screens. */
+  --scroll-offset-top: 5rem;
+  --scroll-offset-bottom: 5.5rem;
 }
 
 .dark {
+  color-scheme: dark;
   --bg-primary: #080a16;
   --bg-surface: #11152b;
   --bg-glass: rgba(19, 23, 46, 0.72);
   --border-subtle: rgba(255, 255, 255, 0.1);
   --text-primary: #f8fafc;
   --text-secondary: #94a3b8;
+  /* violet-300: 10.6:1 against --bg-primary */
+  --focus-ring: #c4b5fd;
+}
+
+/* The mobile bottom tab bar is hidden from the lg breakpoint up. */
+@media (min-width: 64rem) {
+  :root {
+    --scroll-offset-bottom: 1rem;
+  }
 }
 
 @theme inline {
@@ -25,71 +46,173 @@
   --font-mono: var(--font-geist-mono);
 }
 
-html {
-  scroll-behavior: smooth;
-}
+/* Animations are exposed as Tailwind utilities so they can be gated with
+ * `motion-safe:` (e.g. `motion-safe:animate-toast-in`). */
+@theme {
+  --animate-float-slow: float-slow 4.5s ease-in-out infinite;
+  --animate-pulse-ring: pulse-ring 2.6s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+  --animate-toast-in: toast-in 0.22s ease-out both;
 
-body {
-  background-color: var(--bg-primary);
-  color: var(--text-primary);
-  font-family: var(--font-geist-sans), system-ui, -apple-system, sans-serif;
-  overflow-x: hidden;
-}
-
-.dark body {
-  background-image:
-    radial-gradient(circle at 12% 10%, rgba(139, 92, 246, 0.14), transparent 36%),
-    radial-gradient(circle at 86% 18%, rgba(236, 72, 153, 0.12), transparent 34%),
-    radial-gradient(circle at 60% 88%, rgba(6, 182, 212, 0.1), transparent 40%);
-  background-attachment: fixed;
-}
-
-.glass-card {
-  background: var(--bg-glass);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border: 1px solid var(--border-subtle);
-}
-
-.gradient-brand {
-  background: linear-gradient(135deg, #8b5cf6 0%, #ec4899 52%, #f97316 100%);
-}
-
-.gradient-brand-text {
-  background: linear-gradient(135deg, #a78bfa 0%, #f472b6 52%, #fb923c 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-@keyframes floatSlow {
-  0%, 100% {
-    transform: translateY(0px);
+  @keyframes float-slow {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-7px);
+    }
   }
-  50% {
-    transform: translateY(-7px);
+
+  @keyframes pulse-ring {
+    0% {
+      transform: scale(0.95);
+      opacity: 0.7;
+    }
+    70%,
+    100% {
+      transform: scale(1.12);
+      opacity: 0;
+    }
+  }
+
+  @keyframes toast-in {
+    from {
+      transform: translateY(0.75rem);
+      opacity: 0;
+    }
+    to {
+      transform: translateY(0);
+      opacity: 1;
+    }
   }
 }
 
-@keyframes pulseRing {
-  0% {
-    transform: scale(0.95);
-    opacity: 0.7;
+@layer base {
+  html {
+    /* Keep focused elements clear of the sticky header and mobile tab bar
+     * (WCAG 2.4.11 Focus Not Obscured). */
+    scroll-padding-top: var(--scroll-offset-top);
+    scroll-padding-bottom: var(--scroll-offset-bottom);
   }
-  70% {
-    transform: scale(1.12);
-    opacity: 0;
+
+  body {
+    background-color: var(--bg-primary);
+    color: var(--text-primary);
+    font-family:
+      var(--font-geist-sans),
+      system-ui,
+      -apple-system,
+      sans-serif;
+    overflow-x: hidden;
   }
-  100% {
-    transform: scale(1.12);
-    opacity: 0;
+
+  .dark body {
+    background-image:
+      radial-gradient(circle at 12% 10%, rgba(139, 92, 246, 0.14), transparent 36%),
+      radial-gradient(circle at 86% 18%, rgba(236, 72, 153, 0.12), transparent 34%),
+      radial-gradient(circle at 60% 88%, rgba(6, 182, 212, 0.1), transparent 40%);
+    background-attachment: fixed;
+  }
+
+  /* Visible keyboard focus for every interactive element (WCAG 2.4.7 / 2.4.13).
+   * Lives in the base layer so component utilities can refine it. */
+  :focus-visible {
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+
+  /* Programmatic focus targets (skip-link target, page headings) are not
+   * interactive, so they do not need a focus outline. */
+  :where(main, h1, h2)[tabindex="-1"]:focus {
+    outline: none;
   }
 }
 
-.animate-float-slow {
-  animation: floatSlow 4.5s ease-in-out infinite;
+@media (prefers-reduced-motion: no-preference) {
+  html {
+    scroll-behavior: smooth;
+  }
 }
 
-.animate-pulse-ring {
-  animation: pulseRing 2.6s cubic-bezier(0.24, 0, 0.38, 1) infinite;
+/* Honour the OS "reduce motion" setting (WCAG 2.3.3). */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Component classes live in the components layer so Tailwind utilities on
+ * the same element (e.g. a custom border or background) can override them. */
+@layer components {
+  .glass-card {
+    background: var(--bg-glass);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1px solid var(--border-subtle);
+  }
+
+  /* Brand gradient used behind white text: every stop keeps >= 5.1:1 with
+   * white (violet-600 -> pink-700 -> orange-700). */
+  .gradient-brand {
+    background-color: #7c3aed;
+    background-image: linear-gradient(135deg, #7c3aed 0%, #be185d 52%, #c2410c 100%);
+  }
+
+  /* Gradient text: darker stops on light surfaces (>= 4.8:1), lighter stops
+   * on dark surfaces (>= 6.5:1). */
+  .gradient-brand-text {
+    color: #6d28d9;
+    background-image: linear-gradient(135deg, #6d28d9 0%, #be185d 52%, #c2410c 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .dark .gradient-brand-text {
+    color: #a78bfa;
+    background-image: linear-gradient(135deg, #a78bfa 0%, #f472b6 52%, #fb923c 100%);
+  }
+}
+
+@supports not ((-webkit-background-clip: text) or (background-clip: text)) {
+  .gradient-brand-text {
+    background-image: none;
+    -webkit-text-fill-color: currentColor;
+  }
+}
+
+/* Windows High Contrast / forced colours: drop decorative gradients so text
+ * and controls use the user's system palette. */
+@media (forced-colors: active) {
+  .gradient-brand-text {
+    background-image: none;
+    color: CanvasText;
+    -webkit-text-fill-color: CanvasText;
+  }
+
+  .gradient-brand {
+    background-image: none;
+    background-color: ButtonFace;
+    color: ButtonText;
+    border: 1px solid ButtonText;
+  }
+
+  .glass-card {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    border-color: CanvasText;
+  }
+
+  :focus-visible {
+    outline-color: Highlight;
+  }
 }

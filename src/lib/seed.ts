@@ -1,5 +1,6 @@
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
+import { isDemoMode } from "@/lib/env";
 import {
   buildVisualSignatureVector,
   computeWeightedMatch,
@@ -7,21 +8,57 @@ import {
   runIntakeAgent,
 } from "@/lib/agents/intelligence";
 import { DEFAULT_MATCH_WEIGHTS } from "@/lib/agents/types";
+import {
+  AGENT_NAMES,
+  DEMO_PERSONA_EMAILS,
+  FLAG_STATUS,
+  MATCH_STATUS,
+  MODERATION_STATUS,
+  NOTIFICATION_TYPE,
+  RECOVERY_STAGE,
+  REPORT_STATUS,
+  ROLES,
+  VERIFICATION_OUTCOME,
+} from "@/lib/constants";
+
+/**
+ * bcrypt work factor for seeded accounts. Matches `src/lib/auth.ts` so demo
+ * logins have the same timing profile as real accounts.
+ */
+const SEED_BCRYPT_COST = 12;
+/** Published demo credentials (shown on the sign-in page; demo mode only). */
+const DEMO_STUDENT_PASSWORD = "DemoPass123!";
+const DEMO_ADMIN_PASSWORD = "AdminPass123!";
 
 let seedPromise: Promise<void> | null = null;
+/** Once the database is known to hold users, skip the per-request count query. */
+let databaseHasUsers = false;
 
+/**
+ * Seeds the demo dataset the first time an empty database is used. Runs only
+ * in demo mode, so a production deployment never receives demo personas with
+ * published passwords. Concurrent callers share one in-flight seed.
+ */
 export async function ensureSeeded(): Promise<void> {
-  const existingUsers = await prisma.user.count();
-  if (existingUsers > 0) return;
+  if (!isDemoMode() || databaseHasUsers) return;
 
-  if (!seedPromise) {
-    seedPromise = seedDatabase().finally(() => {
-      seedPromise = null;
-    });
+  if ((await prisma.user.count()) > 0) {
+    databaseHasUsers = true;
+    return;
   }
+
+  seedPromise ??= seedDatabase().finally(() => {
+    seedPromise = null;
+  });
   await seedPromise;
+  databaseHasUsers = true;
 }
 
+/**
+ * Writes the demo campus, personas, reports, matches, conversations and audit
+ * trail. With `forceReset`, wipes every table first; otherwise it is a no-op
+ * when users already exist.
+ */
 export async function seedDatabase(forceReset = false): Promise<void> {
   if (forceReset) {
     await prisma.auditLog.deleteMany();
@@ -45,8 +82,10 @@ export async function seedDatabase(forceReset = false): Promise<void> {
     if (count > 0) return;
   }
 
-  const demoHash = await bcrypt.hash("DemoPass123!", 10);
-  const adminHash = await bcrypt.hash("AdminPass123!", 10);
+  const [demoHash, adminHash] = await Promise.all([
+    bcrypt.hash(DEMO_STUDENT_PASSWORD, SEED_BCRYPT_COST),
+    bcrypt.hash(DEMO_ADMIN_PASSWORD, SEED_BCRYPT_COST),
+  ]);
 
   // 1. Institutions
   const northbridge = await prisma.institution.create({
@@ -164,9 +203,9 @@ export async function seedDatabase(forceReset = false): Promise<void> {
   const maya = await prisma.user.create({
     data: {
       name: "Maya Lin",
-      email: "maya.lin@campus.edu",
+      email: DEMO_PERSONA_EMAILS.maya,
       passwordHash: demoHash,
-      role: "STUDENT",
+      role: ROLES.STUDENT,
       institutionId: northbridge.id,
       phone: "+1 (617) 555-0142",
       emailVerified: true,
@@ -177,9 +216,9 @@ export async function seedDatabase(forceReset = false): Promise<void> {
   const alex = await prisma.user.create({
     data: {
       name: "Alex Rivera",
-      email: "alex.rivera@campus.edu",
+      email: DEMO_PERSONA_EMAILS.alex,
       passwordHash: demoHash,
-      role: "STUDENT",
+      role: ROLES.STUDENT,
       institutionId: northbridge.id,
       phone: "+1 (617) 555-0188",
       emailVerified: true,
@@ -190,9 +229,9 @@ export async function seedDatabase(forceReset = false): Promise<void> {
   const jordan = await prisma.user.create({
     data: {
       name: "Jordan Patel",
-      email: "jordan.patel@campus.edu",
+      email: DEMO_PERSONA_EMAILS.jordan,
       passwordHash: demoHash,
-      role: "STUDENT",
+      role: ROLES.STUDENT,
       institutionId: northbridge.id,
       phone: "+1 (617) 555-0164",
       emailVerified: true,
@@ -203,9 +242,9 @@ export async function seedDatabase(forceReset = false): Promise<void> {
   const samira = await prisma.user.create({
     data: {
       name: "Samira Khan",
-      email: "samira.khan@campus.edu",
+      email: DEMO_PERSONA_EMAILS.samira,
       passwordHash: demoHash,
-      role: "STUDENT",
+      role: ROLES.STUDENT,
       institutionId: northbridge.id,
       emailVerified: true,
       isDemo: true,
@@ -215,9 +254,9 @@ export async function seedDatabase(forceReset = false): Promise<void> {
   const admin = await prisma.user.create({
     data: {
       name: "Officer Elena Vance",
-      email: "admin@campus.edu",
+      email: DEMO_PERSONA_EMAILS.admin,
       passwordHash: adminHash,
-      role: "ADMIN",
+      role: ROLES.ADMIN,
       institutionId: northbridge.id,
       phone: "+1 (617) 555-0911",
       emailVerified: true,
@@ -264,8 +303,8 @@ export async function seedDatabase(forceReset = false): Promise<void> {
       preferredContact: "IN_APP",
       shareContactConsent: false,
       rewardInfo: "Coffee & gratitude!",
-      status: "MATCHED",
-      moderationStatus: "APPROVED",
+      status: REPORT_STATUS.MATCHED,
+      moderationStatus: MODERATION_STATUS.APPROVED,
       aiSummary: lostLaptopIntake.summary,
       aiKeywords: JSON.stringify(lostLaptopIntake.extractedKeywords),
       images: {
@@ -335,8 +374,8 @@ export async function seedDatabase(forceReset = false): Promise<void> {
       publicAreaLabel: "Student Union & Dining Commons (Central Plaza)",
       preferredContact: "IN_APP",
       shareContactConsent: true,
-      status: "OPEN",
-      moderationStatus: "APPROVED",
+      status: REPORT_STATUS.OPEN,
+      moderationStatus: MODERATION_STATUS.APPROVED,
       aiSummary: lostIdIntake.summary,
       aiKeywords: JSON.stringify(lostIdIntake.extractedKeywords),
       images: {
@@ -395,8 +434,8 @@ export async function seedDatabase(forceReset = false): Promise<void> {
       locationDetails: "Engineering Innovation Hall E-204 row 3",
       publicAreaLabel: "Engineering Innovation Hall (East Campus)",
       preferredContact: "IN_APP",
-      status: "MATCHED",
-      moderationStatus: "APPROVED",
+      status: REPORT_STATUS.MATCHED,
+      moderationStatus: MODERATION_STATUS.APPROVED,
       aiSummary: "Intake Agent classified this as Electronics (Sony WH-1000XM5).",
       aiKeywords: JSON.stringify(["sony", "wh-1000xm5", "headphones", "black", "wireless", "case"]),
       images: {
@@ -447,8 +486,8 @@ export async function seedDatabase(forceReset = false): Promise<void> {
       locationDetails: "Row G seat 12 or cafe patio",
       publicAreaLabel: "Arts & Humanities Auditorium (South Quad)",
       preferredContact: "IN_APP",
-      status: "MATCHED",
-      moderationStatus: "APPROVED",
+      status: REPORT_STATUS.MATCHED,
+      moderationStatus: MODERATION_STATUS.APPROVED,
       aiSummary: "Intake Agent classified this as Wallets & Cash (Fossil Brown Leather).",
       aiKeywords: JSON.stringify(["wallet", "fossil", "brown", "leather", "bifold"]),
       images: {
@@ -497,8 +536,8 @@ export async function seedDatabase(forceReset = false): Promise<void> {
       timeLost: "7:45 PM",
       publicAreaLabel: "Campus Recreation & Aquatics Center (South Field)",
       preferredContact: "IN_APP",
-      status: "OPEN",
-      moderationStatus: "APPROVED",
+      status: REPORT_STATUS.OPEN,
+      moderationStatus: MODERATION_STATUS.APPROVED,
       aiSummary: "Intake Agent classified this as Electronics (Apple AirPods Pro 2).",
       aiKeywords: JSON.stringify(["apple", "airpods", "earbuds", "white", "case"]),
       images: {
@@ -547,8 +586,8 @@ export async function seedDatabase(forceReset = false): Promise<void> {
       timeLost: "9:00 AM",
       publicAreaLabel: "West Residence Courtyard (West Dorms)",
       preferredContact: "IN_APP",
-      status: "RESOLVED",
-      moderationStatus: "APPROVED",
+      status: REPORT_STATUS.RESOLVED,
+      moderationStatus: MODERATION_STATUS.APPROVED,
       aiSummary: "Intake Agent classified this as Bags & Backpacks (North Face Recon).",
       aiKeywords: JSON.stringify(["backpack", "north face", "charcoal", "gray", "orange"]),
       images: {
@@ -603,8 +642,8 @@ export async function seedDatabase(forceReset = false): Promise<void> {
       custodyLocation: "Turned in to Central Science Library Front Desk (locked cabinet)",
       handoverPreference: "Meet at Central Science Library Info Desk or Main Campus Security",
       canDeliverToSecurity: true,
-      status: "MATCHED",
-      moderationStatus: "APPROVED",
+      status: REPORT_STATUS.MATCHED,
+      moderationStatus: MODERATION_STATUS.APPROVED,
       aiSummary: "Intake Agent classified this as Electronics (Apple MacBook Pro 14).",
       aiKeywords: JSON.stringify(["apple", "macbook", "pro", "space gray", "laptop", "sticker"]),
       images: {
@@ -657,8 +696,8 @@ export async function seedDatabase(forceReset = false): Promise<void> {
       custodyLocation: "Main Campus Security Desk (Property Safe #14)",
       handoverPreference: "Campus Security Desk verification pickup",
       canDeliverToSecurity: true,
-      status: "MATCHED",
-      moderationStatus: "APPROVED",
+      status: REPORT_STATUS.MATCHED,
+      moderationStatus: MODERATION_STATUS.APPROVED,
       aiSummary: "Intake Agent classified this as Wallets & Cash (Brown Leather Wallet).",
       aiKeywords: JSON.stringify(["wallet", "brown", "leather", "fossil", "bifold"]),
       images: {
@@ -712,8 +751,8 @@ export async function seedDatabase(forceReset = false): Promise<void> {
       custodyLocation: "With finder (can drop at Student Union Desk)",
       handoverPreference: "Student Union Info Desk between 10am-4pm",
       canDeliverToSecurity: true,
-      status: "MATCHED",
-      moderationStatus: "APPROVED",
+      status: REPORT_STATUS.MATCHED,
+      moderationStatus: MODERATION_STATUS.APPROVED,
       aiSummary: "Intake Agent classified this as Electronics (Black Sony Headphones).",
       aiKeywords: JSON.stringify(["sony", "headphones", "black", "wireless", "case"]),
       images: {
@@ -757,15 +796,16 @@ export async function seedDatabase(forceReset = false): Promise<void> {
       brand: "Hydro Flask",
       color: "Teal",
       visibleDetails: "Two colorful climbing & campus club stickers on side",
-      privateVerification: "Sticker reads 'Alpine Club 2026' and bottom has initials J.M. in silver marker.",
+      privateVerification:
+        "Sticker reads 'Alpine Club 2026' and bottom has initials J.M. in silver marker.",
       dateFound: daysAgo(1),
       timeFound: "11:20 AM",
       publicAreaLabel: "Campus Recreation & Aquatics Center (South Field)",
       custodyLocation: "Rec Center Front Desk Lost & Found Bin",
       handoverPreference: "Pick up at Rec Center Front Desk with staff",
       canDeliverToSecurity: false,
-      status: "OPEN",
-      moderationStatus: "APPROVED",
+      status: REPORT_STATUS.OPEN,
+      moderationStatus: MODERATION_STATUS.APPROVED,
       aiSummary: "Intake Agent classified this as Water Bottles & Gear (Teal Hydro Flask).",
       aiKeywords: JSON.stringify(["hydro flask", "bottle", "teal", "insulated", "stickers"]),
       images: {
@@ -808,15 +848,16 @@ export async function seedDatabase(forceReset = false): Promise<void> {
         "Set of two brass keys and one RFID fob attached to a purple rubber key tag found near the Student Union south exit.",
       color: "Purple",
       visibleDetails: "Violet key tag with two brass keys",
-      privateVerification: "Key fob is labeled Oak Hall 412B on the inside rim and has a small bike lock key.",
+      privateVerification:
+        "Key fob is labeled Oak Hall 412B on the inside rim and has a small bike lock key.",
       dateFound: hoursAgo(9),
       timeFound: "1:15 PM",
       publicAreaLabel: "Student Union & Dining Commons (Central Plaza)",
       custodyLocation: "Main Campus Security Desk",
       handoverPreference: "Campus Security Desk 24/7 pickup",
       canDeliverToSecurity: true,
-      status: "OPEN",
-      moderationStatus: "APPROVED",
+      status: REPORT_STATUS.OPEN,
+      moderationStatus: MODERATION_STATUS.APPROVED,
       aiSummary: "Intake Agent classified this as Keys & Access.",
       aiKeywords: JSON.stringify(["keys", "fob", "purple", "violet", "dorm"]),
       images: {
@@ -854,8 +895,7 @@ export async function seedDatabase(forceReset = false): Promise<void> {
       campusLocationId: westDorm.id,
       title: "North Face Gray Backpack with Lab Binder",
       category: "Bags & Backpacks",
-      description:
-        "Charcoal North Face backpack found by West Residence mailroom bench.",
+      description: "Charcoal North Face backpack found by West Residence mailroom bench.",
       brand: "North Face",
       model: "Recon",
       color: "Gray",
@@ -867,8 +907,8 @@ export async function seedDatabase(forceReset = false): Promise<void> {
       custodyLocation: "Returned via Student Union Info Desk",
       handoverPreference: "Student Union Info Desk",
       canDeliverToSecurity: true,
-      status: "RESOLVED",
-      moderationStatus: "APPROVED",
+      status: REPORT_STATUS.RESOLVED,
+      moderationStatus: MODERATION_STATUS.APPROVED,
       aiSummary: "Intake Agent classified this as Bags & Backpacks.",
       aiKeywords: JSON.stringify(["backpack", "north face", "gray", "orange"]),
       images: {
@@ -904,8 +944,8 @@ export async function seedDatabase(forceReset = false): Promise<void> {
     {
       lost: lostLaptop,
       found: foundLaptop,
-      status: "VERIFIED",
-      stage: "HANDOVER_ARRANGED",
+      status: MATCH_STATUS.VERIFIED,
+      stage: RECOVERY_STAGE.HANDOVER_ARRANGED,
       handoverLocation: "Central Science Library Front Desk",
       handoverTime: "Tomorrow at 2:00 PM",
       ownerConfirmed: false,
@@ -914,8 +954,8 @@ export async function seedDatabase(forceReset = false): Promise<void> {
     {
       lost: lostWallet,
       found: foundWallet,
-      status: "MANUAL_REVIEW",
-      stage: "VERIFICATION_PENDING",
+      status: MATCH_STATUS.MANUAL_REVIEW,
+      stage: RECOVERY_STAGE.VERIFICATION_PENDING,
       handoverLocation: "Main Campus Security Desk",
       handoverTime: null,
       ownerConfirmed: false,
@@ -924,7 +964,7 @@ export async function seedDatabase(forceReset = false): Promise<void> {
     {
       lost: lostHeadphones,
       found: foundHeadphones,
-      status: "PENDING",
+      status: MATCH_STATUS.PENDING,
       stage: null,
       handoverLocation: null,
       handoverTime: null,
@@ -934,8 +974,8 @@ export async function seedDatabase(forceReset = false): Promise<void> {
     {
       lost: lostBackpackResolved,
       found: foundBackpackResolved,
-      status: "RECOVERED",
-      stage: "CASE_CLOSED",
+      status: MATCH_STATUS.RECOVERED,
+      stage: RECOVERY_STAGE.CASE_CLOSED,
       handoverLocation: "Student Union & Dining Commons",
       handoverTime: "5 days ago at 3:30 PM",
       ownerConfirmed: true,
@@ -1036,9 +1076,9 @@ export async function seedDatabase(forceReset = false): Promise<void> {
           handoverTime: pair.handoverTime,
           ownerConfirmed: pair.ownerConfirmed,
           finderConfirmed: pair.finderConfirmed,
-          rating: pair.stage === "CASE_CLOSED" ? 5 : null,
+          rating: pair.stage === RECOVERY_STAGE.CASE_CLOSED ? 5 : null,
           feedback:
-            pair.stage === "CASE_CLOSED"
+            pair.stage === RECOVERY_STAGE.CASE_CLOSED
               ? "Fast verification and super smooth pickup at Student Union Info Desk!"
               : null,
         },
@@ -1066,7 +1106,7 @@ export async function seedDatabase(forceReset = false): Promise<void> {
         }))
       ),
       score: 92,
-      outcome: "VERIFIED",
+      outcome: VERIFICATION_OUTCOME.VERIFIED,
       aiEvaluation:
         "Verification Agent matched 4/4 private ownership indicators (92% confidence). Eligible for recovery coordination.",
     },
@@ -1083,13 +1123,11 @@ export async function seedDatabase(forceReset = false): Promise<void> {
         walletQs.map((q, idx) => ({
           questionId: q.id,
           answer:
-            idx === 0
-              ? "Has initials S.K. inside and my library card"
-              : "Auditorium terrace steps",
+            idx === 0 ? "Has initials S.K. inside and my library card" : "Auditorium terrace steps",
         }))
       ),
       score: 58,
-      outcome: "NEEDS_MANUAL_REVIEW",
+      outcome: VERIFICATION_OUTCOME.NEEDS_MANUAL_REVIEW,
       aiEvaluation:
         "Verification Agent found partial ownership alignment (58%). Escalated to campus staff for manual review without revealing private details.",
     },
@@ -1101,7 +1139,7 @@ export async function seedDatabase(forceReset = false): Promise<void> {
       matchId: laptopMatch.id,
       participantOneId: maya.id,
       participantTwoId: alex.id,
-      subject: "Recovery: Space Gray MacBook Pro 14\" (M3)",
+      subject: 'Recovery: Space Gray MacBook Pro 14" (M3)',
       messages: {
         create: [
           {
@@ -1151,16 +1189,17 @@ export async function seedDatabase(forceReset = false): Promise<void> {
     data: [
       {
         userId: maya.id,
-        type: "VERIFICATION_RESULT",
-        title: "Ownership verified for MacBook Pro 14\"",
-        message: "Verification Agent confirmed your answers (92%). Coordinate handover with Alex at Central Science Library.",
+        type: NOTIFICATION_TYPE.VERIFICATION_RESULT,
+        title: 'Ownership verified for MacBook Pro 14"',
+        message:
+          "Verification Agent confirmed your answers (92%). Coordinate handover with Alex at Central Science Library.",
         linkUrl: `/recovery`,
         isRead: false,
         dedupeKey: `seed-maya-ver-${laptopMatch.id}`,
       },
       {
         userId: maya.id,
-        type: "POTENTIAL_MATCH",
+        type: NOTIFICATION_TYPE.POTENTIAL_MATCH,
         title: "Strong match found for Sony WH-1000XM5",
         message: "Matching Agent found an 88% AI-assisted match in Engineering Innovation Hall.",
         linkUrl: `/matches`,
@@ -1169,7 +1208,7 @@ export async function seedDatabase(forceReset = false): Promise<void> {
       },
       {
         userId: maya.id,
-        type: "MESSAGE",
+        type: NOTIFICATION_TYPE.MESSAGE,
         title: "New safe message from Alex Rivera",
         message: "Yes, 2:00 PM at the front desk works great. Bring your student ID...",
         linkUrl: `/messages?c=${convLaptop.id}`,
@@ -1178,16 +1217,17 @@ export async function seedDatabase(forceReset = false): Promise<void> {
       },
       {
         userId: alex.id,
-        type: "RECOVERY_UPDATE",
+        type: NOTIFICATION_TYPE.RECOVERY_UPDATE,
         title: "Handover scheduled for MacBook Pro",
-        message: "Maya scheduled pickup at Central Science Library Front Desk for tomorrow at 2:00 PM.",
+        message:
+          "Maya scheduled pickup at Central Science Library Front Desk for tomorrow at 2:00 PM.",
         linkUrl: `/recovery`,
         isRead: false,
         dedupeKey: `seed-alex-rec-1`,
       },
       {
         userId: admin.id,
-        type: "ADMIN_REVIEW",
+        type: NOTIFICATION_TYPE.ADMIN_REVIEW,
         title: "Manual ownership review requested",
         message: "Wallet claim by Samira Khan scored 58% and needs campus staff review.",
         linkUrl: `/admin`,
@@ -1204,7 +1244,7 @@ export async function seedDatabase(forceReset = false): Promise<void> {
       foundReportId: foundBottle.id,
       reason: "Duplicate location check",
       details: "Rec Center bin might also contain another similar bottle from Tuesday.",
-      status: "OPEN",
+      status: FLAG_STATUS.OPEN,
     },
   });
 
@@ -1212,7 +1252,7 @@ export async function seedDatabase(forceReset = false): Promise<void> {
   const agentEvents = [
     {
       actorId: maya.id,
-      agentName: "INTAKE_AGENT",
+      agentName: AGENT_NAMES.INTAKE,
       action: "REPORT_CLASSIFIED",
       entityType: "LostReport",
       entityId: lostLaptop.id,
@@ -1220,23 +1260,25 @@ export async function seedDatabase(forceReset = false): Promise<void> {
     },
     {
       actorId: maya.id,
-      agentName: "IMAGE_AGENT",
+      agentName: AGENT_NAMES.IMAGE,
       action: "IMAGE_ANALYZED",
       entityType: "LostReport",
       entityId: lostLaptop.id,
-      summary: "Image Intelligence Agent extracted tags [laptop, macbook, space gray, sticker] from uploaded visual.",
+      summary:
+        "Image Intelligence Agent extracted tags [laptop, macbook, space gray, sticker] from uploaded visual.",
     },
     {
       actorId: alex.id,
-      agentName: "MATCHING_AGENT",
+      agentName: AGENT_NAMES.MATCHING,
       action: "MATCH_IDENTIFIED",
       entityType: "PotentialMatch",
       entityId: laptopMatch.id,
-      summary: "Matching Agent linked LST-4821-MBP with FND-9012-MBP (AI-assisted confidence 90%+).",
+      summary:
+        "Matching Agent linked LST-4821-MBP with FND-9012-MBP (AI-assisted confidence 90%+).",
     },
     {
       actorId: maya.id,
-      agentName: "VERIFICATION_AGENT",
+      agentName: AGENT_NAMES.VERIFICATION,
       action: "OWNERSHIP_VERIFIED",
       entityType: "PotentialMatch",
       entityId: laptopMatch.id,
@@ -1244,7 +1286,7 @@ export async function seedDatabase(forceReset = false): Promise<void> {
     },
     {
       actorId: maya.id,
-      agentName: "NOTIFICATION_AGENT",
+      agentName: AGENT_NAMES.NOTIFICATION,
       action: "NOTIFICATION_DISPATCHED",
       entityType: "PotentialMatch",
       entityId: laptopMatch.id,
@@ -1252,7 +1294,7 @@ export async function seedDatabase(forceReset = false): Promise<void> {
     },
     {
       actorId: alex.id,
-      agentName: "RECOVERY_AGENT",
+      agentName: AGENT_NAMES.RECOVERY,
       action: "HANDOVER_ARRANGED",
       entityType: "PotentialMatch",
       entityId: laptopMatch.id,
@@ -1260,11 +1302,12 @@ export async function seedDatabase(forceReset = false): Promise<void> {
     },
     {
       actorId: samira.id,
-      agentName: "SAFETY_AGENT",
+      agentName: AGENT_NAMES.SAFETY,
       action: "ESCALATED_TO_STAFF",
       entityType: "PotentialMatch",
       entityId: walletMatch.id,
-      summary: "Trust & Safety Agent escalated uncertain wallet claim (58%) to Campus Staff without leaking private answers.",
+      summary:
+        "Trust & Safety Agent escalated uncertain wallet claim (58%) to Campus Staff without leaking private answers.",
     },
   ];
 

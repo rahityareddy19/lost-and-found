@@ -1,34 +1,18 @@
 "use client";
 
 import React from "react";
-import Link from "next/link";
-import { AlertTriangle } from "lucide-react";
-import { GlassCard, GradientButton, SecondaryButton } from "@/components/ui";
+import { ErrorFallback } from "@/components/error-fallback";
 
-export default function GlobalError({
+/**
+ * Route-level error boundary. Shows a generic message plus the error digest
+ * (never `error.message`) and lets the user retry the failed segment.
+ */
+export default function RouteError({
   error,
-  reset,
+  retry,
 }: {
-  error: Error & { digest?: string };
-  reset: () => void;
-}) {
-  return (
-    <div className="min-h-screen flex items-center justify-center p-6">
-      <GlassCard className="max-w-md w-full p-8 text-center space-y-4">
-        <div className="mx-auto h-12 w-12 rounded-2xl bg-rose-500/20 text-rose-400 flex items-center justify-center">
-          <AlertTriangle className="h-6 w-6" />
-        </div>
-        <h2 className="text-xl font-bold">Something went wrong</h2>
-        <p className="text-xs text-slate-400">
-          {error.message || "An unexpected error occurred."}
-        </p>
-        <div className="flex justify-center gap-3 pt-2">
-          <GradientButton onClick={reset}>Try Again</GradientButton>
-          <Link href="/">
-            <SecondaryButton>Return Home</SecondaryButton>
-          </Link>
-        </div>
-      </GlassCard>
-    </div>
-  );
+  error: unknown;
+  retry: () => void;
+}): React.ReactElement {
+  return <ErrorFallback error={error} retry={retry} />;
 }
